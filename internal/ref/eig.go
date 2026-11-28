@@ -684,7 +684,11 @@ func Steqr[T Float](icompz, n int, d, e []T, z []T, ldz int) (info int) {
 			z[j+j*ldz] = 1
 		}
 	}
-	work := make([]T, 2*n)
+	// The rotations of the iteration are kept only to be applied to Z.
+	var work []T
+	if icompz > 0 {
+		work = make([]T, 2*n)
+	}
 	nmaxit := n * MaxIt
 	jtot := 0
 	// Determine where the matrix splits and choose QL or QR iteration for each

@@ -183,14 +183,34 @@ func ratio[T float](v, norm *big.Float, k int) float64 {
 	return r
 }
 
-// scales are the factors the data are multiplied by: 1, above RMAX (so that the
-// scaling of Syev happens), below RMIN, and the neighbourhood of the subnormals.
+// scales are the factors the data are multiplied by: 1; the ones above the
+// scaling threshold of Syev (RMAX) and of Steqr/Sterf (SSFMAX, about 4.5e153 in
+// float64 and 6e18 in float32), where without the scaling the sums of squares
+// overflow (1e200 and 1e300, 1e30 in float32); 0.9 of the largest finite number,
+// which is what Syev's own scaling is for, tested by nearMax in TestSyevScaling
+// alone (the reduction overflows on a matrix whose spectral radius is that close
+// to the limit, and only there: an unscaled run is still accurate at 1e150 and
+// at 1e300, because the reduction is linear in the data and Steqr and Sterf
+// scale themselves); and the ones below RMIN and
+// SSFMIN, down to the subnormals (1e-310, 1e-40). The mutation of the scaling
+// branches is the proof of which scale reaches which (see the commit).
 func scales[T float]() []float64 {
 	var z T
 	if _, ok := any(z).(float32); ok {
-		return []float64{1, 1e20, 1e-20, 1e-30}
+		return []float64{1, 1e20, 1e30, 1e-20, 1e-30, 1e-40}
 	}
-	return []float64{1, 1e150, 1e-150, 1e-300}
+	return []float64{1, 1e150, 1e200, 1e300, 1e-150, 1e-300, 1e-310}
+}
+
+// nearMax is 0.9 of the largest finite number: only Syev's own scaling keeps
+// the reduction finite there, so only TestSyevScaling uses it (the eigenvalue
+// and bound arithmetic of the other tests overflows at that scale).
+func nearMax[T float]() float64 {
+	var z T
+	if _, ok := any(z).(float32); ok {
+		return 0.9 * math.MaxFloat32
+	}
+	return 0.9 * math.MaxFloat64
 }
 
 // ---- matrices ----
@@ -367,7 +387,7 @@ func steqrT[T float](t *testing.T, im eimpl[T]) {
 			if n > 129 && ki != 0 {
 				continue
 			}
-			sc := scales[T]()[(n+ki)%4]
+			sc := scales[T]()[(n+ki)%len(scales[T]())]
 			d64, e64 := tridiag(kind, n, rng)
 			d0, e0 := make([]T, n), make([]T, max(n-1, 0))
 			for i := range d0 {
@@ -467,7 +487,7 @@ func syevT[T float](t *testing.T, im eimpl[T]) {
 		for _, kind := range kindsFor(n) {
 			for _, up := range []bool{true, false} {
 				idx++
-				s := sc[idx%4]
+				s := sc[idx%len(sc)]
 				lda := max(1, n) + rng.IntN(3)
 				a0 := denseSym[T](kind, n, lda, up, s, rng)
 				what := kind + "/n" + strconv.Itoa(n) + "/" + triName(up) + "/s" + strconv.FormatFloat(s, 'g', 3, 64)
@@ -487,7 +507,7 @@ func syevT[T float](t *testing.T, im eimpl[T]) {
 						}
 					}
 					exact = sturmEigs(d, e, n)
-				case n <= 33 || (n == 64 && idx%3 == 0):
+				case n <= 33 || (n == 65 && idx%3 == 0 && curName == "lapack" && curCfg == eigCfg{}):
 					exact = jacobiEigs(symFull(a0, n, lda, up))
 				}
 				// Eigenvectors.
@@ -552,6 +572,57 @@ func syevT[T float](t *testing.T, im eimpl[T]) {
 						}
 					}
 					record(t, tag[T]("syev N eigenvalues vs exact"), worst)
+				}
+			}
+		}
+	}
+}
+
+// TestSyevScaling is the scaling of Syev and of Steqr/Sterf, at the scales only
+// they get right: 0.9 of the largest finite number and the extreme scales, where
+// the norm, the sums of squares or the products leave the range of the type.
+// With the high-side scaling of Syev (internal/ref, "anrm > rmax") disabled it
+// fails (proved by mutation); the low-side one ("anrm < rmin") is not caught by
+// any test, the subnormal slack of the bound absorbs it. The ssfmax scaling of
+// Steqr and Sterf is proved by TestSteqr.
+func TestSyevScaling(t *testing.T) {
+	defer reportCalib(t)
+	eachE(t, syevScalingT[float64], syevScalingT[float32])
+}
+
+func syevScalingT[T float](t *testing.T, im eimpl[T]) {
+	rng := newRNG(29)
+	for _, s := range append(scales[T](), nearMax[T]()) {
+		for _, n := range []int{2, 7, 12} {
+			for _, up := range []bool{true, false} {
+				lda := n + 1
+				a0 := denseSym[T]("dense/random", n, lda, up, s, rng)
+				what := "n" + strconv.Itoa(n) + "/" + triName(up) + "/s" + strconv.FormatFloat(s, 'g', 3, 64)
+				exact := jacobiEigs(symFull(a0, n, lda, up))
+				norm := fro(symFull(a0, n, lda, up))
+				for _, vec := range []bool{true, false} {
+					job := lapack.EigenvaluesOnly
+					if vec {
+						job = lapack.EigenvaluesAndVectors
+					}
+					a := clone(a0)
+					w := make([]T, n)
+					info, err := im.syev(job, uploOf(up), n, a, lda, w)
+					if err != nil || info != 0 {
+						t.Fatalf("syev %s: info %d, err %v", what, info, err)
+					}
+					worst := 0.0
+					for i := 0; i < n; i++ {
+						diff := bf().Abs(bf().Sub(oracle.B(w[i]), exact[i]))
+						if r := ratio[T](diff, norm, kSyev(n)); r > worst {
+							worst = r
+						}
+					}
+					record(t, tag[T]("syev scaled eigenvalues vs exact"), worst)
+					if vec {
+						res := sub(mul(symFull(a0, n, lda, up), toBM(a, n, n, lda)), scaleCols(a, n, lda, w))
+						record(t, tag[T]("syev scaled AZ-ZL"), ratio[T](fro(res), norm, kSyev(n)))
+					}
 				}
 			}
 		}

@@ -535,8 +535,19 @@ returns.
     block-size configuration and matrix kind of the tests (dense spectra
     random, clustered, repeated, graded; tridiagonals random, clustered,
     repeated, graded, tiny off-diagonal, Wilkinson, Clement, zero
-    off-diagonal; scales that put the data near the overflow and underflow
-    thresholds of `lascl`), float64 / float32: sytrd 0.064 / 0.198, orgtr 0.025 / 0.067, steqr
+    off-diagonal; scales 1e150, 1e200, 1e300, 1e-150, 1e-300, 1e-310 in
+    float64 and 1e20, 1e30, 1e-20, 1e-30, 1e-40 in float32, plus 0.9 of the
+    largest finite number in `TestSyevScaling` alone). The scalings are
+    proved by mutation, not by the passing tests: disabling the high-side
+    `Syev` scaling is caught only by `TestSyevScaling` (1e150 to 1e300 are
+    accurate without it, since the reduction is linear and `Steqr`/`Sterf`
+    scale themselves), and disabling the `ssfmax` scaling of `Steqr` and
+    `Sterf` is caught by `TestSteqr`. The low-side `Syev` scaling
+    (`anrm < rmin`) is NOT caught by any test: its mutation survives, because
+    the subnormal slack of the bound absorbs the difference. Dense matrices
+    of order 129 have no
+    eigenvalue oracle (the dense oracle runs at n <= 33, and at n = 65 for the
+    default configuration only), float64 / float32: sytrd 0.064 / 0.198, orgtr 0.025 / 0.067, steqr
     `TZ-ZL` 0.035 / 0.042, steqr `Z^T Z - I` 0.069 / 0.036, eigenvalues against
     the Sturm oracle 0.044 / 0.033, `Syev` `AZ-ZL` 0.153 / 0.135, column
     residual 0.135 / 0.130, `Z^T Z - I` 0.137 / 0.115, eigenvalues 0.120 / 0.087
