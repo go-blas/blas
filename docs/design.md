@@ -604,6 +604,91 @@ returns.
     packed GEMM driver. Profiling and those two are the next slices; the
     contract (the error bounds above) is unchanged by them.
 
+13. **The divide and conquer eigensolver (S2): `Ssyevd`/`Dsyevd` and
+    `Sormtr`/`Dormtr`, ported from reference LAPACK 3.12.** `lapack` and
+    `netlib` gain `Syevd` (`dsyevd.f`: `sytrd`, `stedc` on the tridiagonal
+    matrix, `ormtr` to apply the reflectors to its eigenvectors, the scaling and
+    the `info` of `Syev`) and `Ormtr` (`dormtr.f`, over `ormql`/`orm2l` for the
+    upper form and the existing `ormqr` for the lower one, with the new
+    backward `larfb`/`larft` variants). `Stedc` itself is internal
+    (`internal/ref`), for `icompz` 0 (`sterf`) and 2 (the eigenvectors of the
+    tridiagonal matrix, from the identity) only: `laed0` (the tree of
+    merges), `laed1`, `laed2` (deflation), `laed3` (the secular equation, the
+    recomputation of `z` and the products), `laed4`/`laed5`/`laed6` (the root
+    finder) and `lamrg`. `laed7`, `laed8`, `laed9` and `laeda` (`icompz` 1, the
+    original matrix) are not ported: design question 4 (a public `Stedc`) is still
+    open. `SMLSIZ` is 25 as in the reference; blocks of that order or less use
+    `steqr`. The workspace arguments do not exist (decision 10), the work
+    arrays are allocated per call, and `Syevd`'s checks reuse `Syev`'s
+    (same parameters and order), with no workspace check since the
+    allocations are bounded by the validated input.
+
+    *Bounds* (tested constants, as in decision 12). `Syevd`: the residual
+    `A Z - Z L`, each column's residual, `Z^T Z - I` and the eigenvalues
+    against the exact ones at `gamma_{16n}` (the constant of `Syev`; the
+    first run measured 0.128 at worst, so the margin is 7.8 times). `Ormtr`: with
+    the exact `Q` formed in 256 bits from the stored reflectors, `||Q C -
+    fl(Q C)||_F <= gamma_{8n+16} ||C||_F` (worst 0.047, over both sides, both
+    triangles, both transposes, orders 1 to 33, blocked and unblocked). `Stedc`
+    on a tridiagonal matrix `T` of order up to 1000: residual and orthogonality
+    at `gamma_{30n} ||T||` (the constant of `steqr`); worst 0.0038 / 0.0047 in
+    float64 and 0.0035 / 0.0036 in float32. `Laed4`: every root within
+    `64 u max(|d_j|, |d_n| + rho)` of a 256-bit bisection root: the scale
+    differs from the brief's `gamma_8 max|d_j|`, which does not hold when `rho`
+    is large against the poles (the root then sits near `d_n + rho`), and that
+    change is justified. The constant 64 is not: it was fitted to the
+    measurements (`laed_test.go`), the worst error being 12 times
+    `gamma_8 max|d_j|` in float64 and 3.97 times in float32, so the bound is
+    a calibrated one, not a derived one; worst 0.129 (float32) / 0.057 (float64)
+    of it.
+
+    *The Gu-Eisenstat recomputation is tested, not assumed.* `Laed3` recomputes
+    the components of `z` from the computed eigenvalues
+    (`dlaed3.f:259-275`), which is what keeps the eigenvectors of close
+    eigenvalues orthogonal. The large-order `Stedc` test (`TestStedcLarge`,
+    n up to 1000, runs under `-short`) fails without it in float64 only: the
+    variable `RecomputeW` turns it off for the test, and `Z^T Z - I` is then 436
+    times its bound. In float32 the same test passes with `RecomputeW` off (worst
+    orthogonality / bound 0.169), because `gamma_{30n}` at n = 1000 is about
+    1.8e-3, too wide to see the loss; the `lapack`-level `TestSyevd` is what
+    catches it in float32. `RecomputeW`, `MaxItLaed4`, `MaxItLaed6` and `Smlsiz` are package
+    variables only so that tests can reach these paths; they are not API.
+
+    *Deviations from the reference, and why.* (1) `Laed6`'s `SMALL1` is computed
+    exactly (`math.Frexp`/`Ldexp`) instead of through `LOG`, which rounds. (2)
+    The `a == 0` fallback of the first step of `Laed4` (`dlaed4.f:631`) is a
+    function (`laed4A0`), because 40 million dyadic and random secular
+    equations never reached it and it had to be unit-tested directly; the
+    arithmetic is the same. (3) The `Laed4` bound above. (4) The block size
+    of `Ormtr` inside `Syevd`. `dsyevd.f` gives `DORMTR` only
+    `LLWRK2 = 1+4n+n^2` of the workspace the query returns (`1+6n+2n^2`), so
+    `DORMQL`/`DORMQR` lower `NB` to `(LLWRK2-TSIZE)/n` (`TSIZE = 65*64`) or go
+    unblocked (`dormql.f`, the `LWORK.LT.LWKOPT` test), for `34 <= n <= 79`;
+    the rounding there differs from a fixed 32. `netlib.Syevd` mirrors the
+    reference (`ref.SyevdOrmNB`), since `netlib` is the exact option; `lapack.Syevd`
+    keeps the block size of `Dormtr` (one seam, `ormNB`), which is the faster
+    choice and within the same bound.
+
+    *Calibration of the tests.* `kSyevd(n) = 16n`, `stedcK = 30n`, `laed4K = 64`.
+
+    *Tests.* Argument errors (all ten parameters of `Ormtr`, six of `Syevd`),
+    a `lapack`/`netlib` grid, dimensions whose product overflows 32 bits
+    refused before any allocation, NaN and Inf (terminate, no panic), `INFO > 0`
+    when the QL/QR iteration or `Laed4`/`Laed6` run out of iterations (with
+    `dstedc.f`'s formulas for the position), splitting and fully deflated
+    matrices, clustered, graded and repeated spectra at orders 0 to 65 (down to
+    `SMLSIZ` = 4 so that small matrices go through four levels of merges), and
+    `FuzzSyevd` with a committed corpus. The coverage gate and `guardmut` apply.
+
+    *Performance: deferred.* The brief asks for `Dsyevd`/`Ssyevd` against `Syev`
+    and NumPy `eigh`/`eigvalsh` at n = 64, 128, 256, 512 on one core, and the
+    rule is to never measure at a 1-minute load above about 8. The load was
+    8.8, 14.4, 16.9 at 09:04 and 13.6, 13.1, 15.1 at 09:16 on 2026-11-29, so no
+    number is published here; the first gap of decision 12 (every `Syev` row is
+    slower than NumPy, whose `eigh` is `syevd`) is exactly what this routine is
+    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison is measured before
+    the v0.7.0 release.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):

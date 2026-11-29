@@ -24,6 +24,7 @@ First release line, real routines only (the LAPACK rows since v0.4.0, v0.5.0 and
 | LAPACK (package `lapack`, v0.4.0) | `Sgetrf`/`Dgetrf`, `Sgetrs`/`Dgetrs`, `Spotrf`/`Dpotrf`, `Spotrs`/`Dpotrs`: LU with partial pivoting and Cholesky, and their solves, recursive and blocked over the packed GEMM, TRSM and SYRK; a factorization returns `(info, err)`, a positive `info` being a result (see [docs/design.md](docs/design.md) decision 10) |
 | LAPACK, QR (package `lapack`, v0.5.0) | `Sgeqrf`/`Dgeqrf`, `Sormqr`/`Dormqr`, `Sorgqr`/`Dorgqr`: Householder QR, multiplication by Q or Q**T, and generation of Q, the reference's blocked algorithms over the packed GEMM and TRMM; the bound's constant is tested, not proved (see [docs/design.md](docs/design.md) decision 11) |
 | LAPACK, symmetric eigenproblem (package `lapack`, v0.6.0) | `Ssyev`/`Dsyev`: tridiagonal reduction (`sytrd`), `orgtr`, implicit QL/QR (`steqr`) and root-free QL (`sterf`), with `Ssymv`/`Dsymv`, `Ssyr2`/`Dsyr2`, `Srot`/`Drot`, `Sswap`/`Dswap`, `Scopy`/`Dcopy`; bounds are tested constants (see [docs/design.md](docs/design.md) decision 12) |
+| LAPACK, divide and conquer eigenproblem (package `lapack`, unreleased) | `Ssyevd`/`Dsyevd` (`stedc` and the `laed*` family on the tridiagonal matrix, then `ormtr`), `Sormtr`/`Dormtr`; bounds are tested constants, performance deferred (see [docs/design.md](docs/design.md) decision 13) |
 | 3 | `Strsm`/`Dtrsm`, `Strmm`/`Dtrmm`, `Ssyrk`/`Dsyrk`, `Ssyr2k`/`Dsyr2k`, `Ssymm`/`Dsymm`, blocked on the packed GEMM (a residual bound for trsm, see [docs/design.md](docs/design.md) decision 9) |
 | 3 | `Sgemm`, `Dgemm`; `SgemmStrided`, `DgemmStrided` (row and column stride per operand, as BLIS's `bli_?gemm`, no copy of a sliced or transposed view); `HasSgemmKernel` |
 | 2 | `Sgemv`, `Dgemv` |
@@ -130,6 +131,13 @@ converge) is a result, as for the factorizations. The bounds (reduction,
 orthogonality, residual, eigenvalues) are tested constants, not proofs; they are
 listed with their measured worst cases in [docs/design.md](docs/design.md)
 decision 12. `netlib` has the eigenvalue routines' ports (not the BLAS ones).
+
+`Ssyevd`/`Dsyevd` (`xsyevd`, same arguments and results as `Ssyev`/`Dsyev`) solve
+the tridiagonal problem by divide and conquer (`xstedc`, `xlaed0` to `xlaed4`,
+`xlaed5`, `xlaed6`, `xlamrg`) and apply the reflectors with
+`Sormtr`/`Dormtr` (`xormtr`, which is also public). Their bounds, deviations
+and the deferral of their performance table are in
+[docs/design.md](docs/design.md) decision 13.
 
 ## Next
 

@@ -147,3 +147,61 @@ func sterf[T ref.Float](name string, n int, d, e []T) (int, error) {
 	}
 	return ref.Sterf(n, d, e), nil
 }
+
+// Dsyevd is DSYEVD: Dsyev with the divide and conquer eigensolver. See
+// lapack.Dsyevd.
+func Dsyevd(jobz lapack.Jobz, uplo blas.Uplo, n int, a []float64, lda int, w []float64) (info int, err error) {
+	return syevd("DSYEVD", jobz, uplo, n, a, lda, w)
+}
+
+// Ssyevd is SSYEVD (ssyevd.f), Dsyevd in single precision.
+func Ssyevd(jobz lapack.Jobz, uplo blas.Uplo, n int, a []float32, lda int, w []float32) (info int, err error) {
+	return syevd("SSYEVD", jobz, uplo, n, a, lda, w)
+}
+
+func syevd[T ref.Float](name string, jobz lapack.Jobz, up blas.Uplo, n int, a []T, lda int, w []T) (int, error) {
+	jobz = lapack.Jobz(check.Upper(byte(jobz)))                // LSAME ignores case
+	up = blas.Uplo(check.Upper(byte(up)))                      // LSAME ignores case
+	if p := check.Syev(byte(jobz), byte(up), n, lda); p != 0 { // guard
+		return -p, argErr(name, p)
+	}
+	if n == 0 { // guard
+		return 0, nil
+	}
+	if p := check.SyevLens(n, lda, len(a), len(w)); p != 0 { // guard
+		return -p, argErr(name, p)
+	}
+	return ref.Syevd(ref.RefKern[T](), ref.SyevdOrmNB(n), jobz == lapack.EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
+}
+
+// Dormtr is DORMTR: Q*C, Q**T*C, C*Q or C*Q**T for the Q of Dsytrd. See
+// lapack.Dormtr.
+func Dormtr(side blas.Side, uplo blas.Uplo, trans blas.Transpose, m, n int, a []float64, lda int, tau []float64, c []float64, ldc int) error {
+	return ormtr("DORMTR", side, uplo, trans, m, n, a, lda, tau, c, ldc)
+}
+
+// Sormtr is SORMTR (sormtr.f), Dormtr in single precision.
+func Sormtr(side blas.Side, uplo blas.Uplo, trans blas.Transpose, m, n int, a []float32, lda int, tau []float32, c []float32, ldc int) error {
+	return ormtr("SORMTR", side, uplo, trans, m, n, a, lda, tau, c, ldc)
+}
+
+func ormtr[T ref.Float](name string, sd blas.Side, up blas.Uplo, trans blas.Transpose, m, n int, a []T, lda int, tau []T, c []T, ldc int) error {
+	sd = blas.Side(check.Upper(byte(sd)))                                          // LSAME ignores case
+	up = blas.Uplo(check.Upper(byte(up)))                                          // LSAME ignores case
+	trans = blas.Transpose(check.Upper(byte(trans)))                               // LSAME ignores case
+	if p := check.Ormtr(byte(sd), byte(up), byte(trans), m, n, lda, ldc); p != 0 { // guard
+		return argErr(name, p)
+	}
+	nq := n
+	if sd == blas.Left {
+		nq = m
+	}
+	if m == 0 || n == 0 || nq == 1 { // guard
+		return nil
+	}
+	if p := check.OrmtrLens(byte(sd), m, n, lda, ldc, len(a), len(tau), len(c)); p != 0 { // guard
+		return argErr(name, p)
+	}
+	ref.Ormtr(ref.RefKern[T](), ref.NBORM, sd == blas.Left, up == blas.Upper, trans == blas.NoTrans, m, n, a, lda, tau, c, ldc)
+	return nil
+}

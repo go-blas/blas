@@ -209,3 +209,79 @@ func syev[T real](name string, kn *ref.Kern[T], jobz Jobz, up blas.Uplo, n int, 
 	}
 	return ref.Syev(kn, jobz == EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
 }
+
+// Dsyevd is Dsyev with the divide and conquer eigensolver, as DSYEVD: the
+// reduction to tridiagonal form (Dsytrd), then Dsterf for the eigenvalues alone, or
+// the divide and conquer of the tridiagonal matrix (DSTEDC, blocks of at most 25
+// solved by the QL or QR method) and Dormtr to apply the reflectors to its
+// eigenvectors. The scaling, the output and the argument numbering are Dsyev's
+// (jobz 1, uplo 2, n 3, a 4, lda 5, w 6; the reference's WORK, LWORK, IWORK and
+// LIWORK, 7 to 10, are allocated, about 3 n^2 elements for the eigenvectors). info
+// is 0, i > 0 when the tridiagonal eigensolver did not converge (for the divide and
+// conquer, DSTEDC's code: (r/(m+1)+s-1)*(n+1) + mod(r, m+1) + s-1 for a failure r
+// in the block of order m starting at row s, or s*(n+1)+f for a QL block s..f), or
+// -p for an illegal parameter p, with err the *blas.ArgError. a is checked against
+// lda*(n-1)+n and w against n, after the quick return n = 0.
+func Dsyevd(jobz Jobz, uplo blas.Uplo, n int, a []float64, lda int, w []float64) (info int, err error) {
+	return syevd("DSYEVD", dKern, jobz, uplo, n, a, lda, w)
+}
+
+// Ssyevd is Dsyevd in single precision (SSYEVD).
+func Ssyevd(jobz Jobz, uplo blas.Uplo, n int, a []float32, lda int, w []float32) (info int, err error) {
+	return syevd("SSYEVD", sKern, jobz, uplo, n, a, lda, w)
+}
+
+func syevd[T real](name string, kn *ref.Kern[T], jobz Jobz, up blas.Uplo, n int, a []T, lda int, w []T) (int, error) {
+	jobz = Jobz(check.Upper(byte(jobz)))                       // LSAME ignores case
+	up = blas.Uplo(check.Upper(byte(up)))                      // LSAME ignores case
+	if p := check.Syev(byte(jobz), byte(up), n, lda); p != 0 { // guard
+		return -p, argErr(name, p)
+	}
+	if n == 0 { // guard
+		return 0, nil
+	}
+	if p := check.SyevLens(n, lda, len(a), len(w)); p != 0 { // guard
+		return -p, argErr(name, p)
+	}
+	return ref.Syevd(kn, ormNB, jobz == EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
+}
+
+// Dormtr overwrites the m x n matrix c with Q*C (side Left, trans NoTrans), Q**T*C
+// (Left, Trans), C*Q (Right, NoTrans) or C*Q**T (Right, Trans), as DORMTR, where Q
+// is the orthogonal matrix of order nq (m for Left, n for Right) that Dsytrd
+// (called with the same uplo) represents by its nq-1 reflectors in a and tau.
+// Parameters: side 1, uplo 2, trans 3, m 4, n 5, a 6, lda 7, tau 8, c 9, ldc 10
+// (the reference's WORK and LWORK, 11 and 12, are allocated). trans is NoTrans or
+// Trans only. a is checked against lda*(nq-1)+nq, tau against nq-1 and c against
+// ldc*(n-1)+m, after the quick return m = 0, n = 0 or nq = 1. a is used in place:
+// the reflector entries are set to 1 during the call and restored, so a must not be
+// read by another goroutine meanwhile.
+func Dormtr(side blas.Side, uplo blas.Uplo, trans blas.Transpose, m, n int, a []float64, lda int, tau []float64, c []float64, ldc int) error {
+	return ormtr("DORMTR", dKern, side, uplo, trans, m, n, a, lda, tau, c, ldc)
+}
+
+// Sormtr is Dormtr in single precision (SORMTR).
+func Sormtr(side blas.Side, uplo blas.Uplo, trans blas.Transpose, m, n int, a []float32, lda int, tau []float32, c []float32, ldc int) error {
+	return ormtr("SORMTR", sKern, side, uplo, trans, m, n, a, lda, tau, c, ldc)
+}
+
+func ormtr[T real](name string, kn *ref.Kern[T], sd blas.Side, up blas.Uplo, trans blas.Transpose, m, n int, a []T, lda int, tau []T, c []T, ldc int) error {
+	sd = blas.Side(check.Upper(byte(sd)))                                          // LSAME ignores case
+	up = blas.Uplo(check.Upper(byte(up)))                                          // LSAME ignores case
+	trans = blas.Transpose(check.Upper(byte(trans)))                               // LSAME ignores case
+	if p := check.Ormtr(byte(sd), byte(up), byte(trans), m, n, lda, ldc); p != 0 { // guard
+		return argErr(name, p)
+	}
+	nq := n
+	if sd == blas.Left {
+		nq = m
+	}
+	if m == 0 || n == 0 || nq == 1 { // guard
+		return nil
+	}
+	if p := check.OrmtrLens(byte(sd), m, n, lda, ldc, len(a), len(tau), len(c)); p != 0 { // guard
+		return argErr(name, p)
+	}
+	ref.Ormtr(kn, ormNB, sd == blas.Left, up == blas.Upper, trans == blas.NoTrans, m, n, a, lda, tau, c, ldc)
+	return nil
+}
