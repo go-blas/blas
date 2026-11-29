@@ -1259,15 +1259,8 @@ func Laed0[T Float](kn *Kern[T], n int, d, e, q []T, ldq int) (info int) {
 // destroyed. info > 0 is built as dstedc.f does, from the start and the end of the
 // block that failed. n >= 0.
 func Stedc[T Float](kn *Kern[T], icompz, n int, d, e, z []T, ldz int) (info int) {
-	if n == 0 {
-		return 0
-	}
-	if n == 1 {
-		if icompz != 0 {
-			z[0] = 1
-		}
-		return 0
-	}
+	// dstedc.f returns at once for n = 0 and sets z = 1 for n = 1; Sterf and Steqr do
+	// the same (n <= Smlsiz below), so those two quick returns are not repeated.
 	// For the eigenvalues alone, Sterf is much faster than the divide and conquer.
 	if icompz == 0 {
 		return Sterf(n, d, e)
@@ -1278,11 +1271,10 @@ func Stedc[T Float](kn *Kern[T], icompz, n int, d, e, z []T, ldz int) (info int)
 		return Steqr(icompz, n, d, e, z, ldz)
 	}
 	Laset(n, n, 0, 1, z, ldz)
-	// Scale.
-	orgnrm := Lanst(n, d, e)
-	if orgnrm == 0 {
-		return 0
-	}
+	// dstedc.f returns here when the matrix is zero (norm 0); then every e is below
+	// its tiny, every block is of order 1 and the loop below does nothing, so the
+	// test is not repeated.
+	var orgnrm T
 	eps := epsRound[T]()
 	start := 1
 	for start <= n {

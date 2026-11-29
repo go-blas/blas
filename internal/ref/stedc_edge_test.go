@@ -153,6 +153,20 @@ func stedcFailures[T Float](t *testing.T) {
 	if info := Stedc(kn, 2, 40, d, e, make([]T, 1600), 40); info != 61 {
 		t.Fatalf("a failing leaf: info %d, want 61", info)
 	}
+	// A whole matrix of order up to SMLSIZ fails: the info is Steqr's own (the number
+	// of off-diagonal elements that did not converge), not the formula of a block.
+	{
+		n := Smlsiz - 3
+		d, e := stedcMatrix[T]("random", n, rng)
+		d2, e2 := append([]T(nil), d...), append([]T(nil), e...)
+		want := Steqr(2, n, d2, e2, make([]T, n*n), n)
+		if want == 0 || want == 1*(n+1)+n {
+			t.Fatalf("Steqr info %d is not a distinguishing value", want)
+		}
+		if info := Stedc(kn, 2, n, d, e, make([]T, n*n), n); info != want {
+			t.Fatalf("a failing small matrix: info %d, want Steqr's %d", info, want)
+		}
+	}
 	// A block below SMLSIZ fails: the matrix splits after 5 rows, and the block of
 	// 5 rows is Steqr's: info = start*(n+1) + finish = 31 + 5.
 	n := Smlsiz + 5
