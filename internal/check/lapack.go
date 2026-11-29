@@ -245,3 +245,52 @@ func OrgqrLens(m, n, k, lda, lenA, lenTau int) int {
 	}
 	return 0
 }
+
+// Ormtr checks the dimension parameters of xORMTR(SIDE, UPLO, TRANS, M, N, A, LDA,
+// TAU, C, LDC, WORK, LWORK, INFO), in the reference's order (dormtr.f): SIDE 1, UPLO
+// 2, TRANS 3 ('N' or 'T' only), M 4, N 5, LDA 7, LDC 10. Flags are upper case.
+func Ormtr(side, uplo, trans byte, m, n, lda, ldc int) int {
+	nq := n
+	if side == 'L' {
+		nq = m
+	}
+	switch {
+	case !validSide(side): // guard
+		return 1
+	case !validUplo(uplo): // guard
+		return 2
+	case trans != 'N' && trans != 'T': // guard
+		return 3
+	case m < 0: // guard
+		return 4
+	case n < 0: // guard
+		return 5
+	case lda < max(1, nq): // guard
+		return 7
+	case ldc < max(1, m): // guard
+		return 10
+	}
+	return 0
+}
+
+// OrmtrLens checks the slice lengths of an ORMTR whose dimensions Ormtr accepted and
+// that is not a quick return (m = 0, n = 0 or nq = 1): A 6 (nq x nq), TAU 8 (nq-1),
+// C 9.
+func OrmtrLens(side byte, m, n, lda, ldc, lenA, lenTau, lenC int) int {
+	nq := n
+	if side == 'L' {
+		nq = m
+	}
+	nA, okA := Need(nq, nq, lda)
+	if short(lenA, nA, okA) { // guard
+		return 6
+	}
+	if lenTau < nq-1 { // guard
+		return 8
+	}
+	nC, okC := Need(m, n, ldc)
+	if short(lenC, nC, okC) { // guard
+		return 9
+	}
+	return 0
+}

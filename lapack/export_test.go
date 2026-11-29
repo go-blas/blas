@@ -50,3 +50,21 @@ func SetMaxIt(t testing.TB, n int) {
 	ref.MaxIt = n
 	t.Cleanup(func() { ref.MaxIt = old })
 }
+
+// SetSmlsiz sets SMLSIZ, the order below which Stedc uses the QL or QR method (25),
+// so that a small matrix goes through the divide and conquer.
+func SetSmlsiz(t testing.TB, n int) {
+	t.Helper()
+	old := ref.Smlsiz
+	ref.Smlsiz = n
+	t.Cleanup(func() { ref.Smlsiz = old })
+}
+
+// SetRecomputeW turns the recomputation of the vector z in Laed3 (dlaed3.f:259-275)
+// on or off for the rest of the test.
+func SetRecomputeW(t testing.TB, on bool) {
+	t.Helper()
+	old := ref.RecomputeW
+	ref.RecomputeW = on
+	t.Cleanup(func() { ref.RecomputeW = old })
+}

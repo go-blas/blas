@@ -1020,3 +1020,198 @@ func Syev[T Float](kn *Kern[T], wantz, upper bool, n int, a []T, lda int, w []T)
 	}
 	return info
 }
+
+// LarfbBCR is xLARFB (dlarfb.f) for SIDE = 'R', DIRECT = 'B', STOREV = 'C': it
+// applies the block reflector H = I - V*T*V**T (notrans) or H**T to the m x n
+// matrix c from the right. v is n x k, unit upper triangular at its last k rows, t
+// the k x k lower triangular factor of LarftBC, work an m x k matrix with leading
+// dimension ldwork; m, n, k > 0.
+func LarfbBCR[T Float](kn *Kern[T], notrans bool, m, n, k int, v []T, ldv int, t []T, ldt int, c []T, ldc int, work []T, ldwork int) {
+	// W := C2 (the last k columns of c).
+	for j := 0; j < k; j++ {
+		for i := 0; i < m; i++ {
+			work[i+j*ldwork] = c[i+(n-k+j)*ldc]
+		}
+	}
+	// W := W * V2.
+	kn.trmm(true, true, false, m, k, 1, v[n-k:], ldv, work, ldwork)
+	if n > k {
+		// W := W + C1 * V1.
+		kn.gemm(true, true, m, k, n-k, 1, c, ldc, v, ldv, 1, work, ldwork)
+	}
+	// W := W * T or W * T**T.
+	kn.trmm(false, notrans, true, m, k, 1, t, ldt, work, ldwork)
+	if n > k {
+		// C1 := C1 - W * V1**T.
+		kn.gemm(true, false, m, n-k, k, -1, work, ldwork, v, ldv, 1, c, ldc)
+	}
+	// W := W * V2**T.
+	kn.trmm(true, false, false, m, k, 1, v[n-k:], ldv, work, ldwork)
+	// C2 := C2 - W.
+	for j := 0; j < k; j++ {
+		for i := 0; i < m; i++ {
+			c[i+(n-k+j)*ldc] = c[i+(n-k+j)*ldc] - work[i+j*ldwork]
+		}
+	}
+}
+
+// Orm2l is xORM2L (dorm2l.f): it overwrites the m x n matrix c with Q*C, Q**T*C,
+// C*Q or C*Q**T, Q = H(k) ... H(2) H(1) of order nq (m for left, n for right) as
+// Sytrd (upper) returned it in the nq x k matrix a, whose entries are restored on
+// exit; m, n, k > 0. work has n (left) or m (right) elements.
+func Orm2l[T Float](kn *Kern[T], left, notran bool, m, n, k int, a []T, lda int, tau []T, c []T, ldc int, work []T) {
+	nq := n
+	if left {
+		nq = m
+	}
+	var i1, i2, i3 int
+	if (left && notran) || (!left && !notran) {
+		i1, i2, i3 = 1, k, 1
+	} else {
+		i1, i2, i3 = k, 1, -1
+	}
+	mi, ni := m, n
+	for i := i1; (i3 > 0 && i <= i2) || (i3 < 0 && i >= i2); i += i3 {
+		if left {
+			// H(i) is applied to C(1:m-k+i,1:n).
+			mi = m - k + i
+		} else {
+			// H(i) is applied to C(1:m,1:n-k+i).
+			ni = n - k + i
+		}
+		// Apply H(i).
+		ii := (nq - k + i - 1) + (i-1)*lda
+		aii := a[ii]
+		a[ii] = 1
+		Larf(kn, left, mi, ni, a[(i-1)*lda:], tau[i-1], c, ldc, work)
+		a[ii] = aii
+	}
+}
+
+// Ormql is xORMQL (dormql.f): Orm2l, blocked with panels of nb columns (NBORM)
+// using LarftBC and the backward columnwise Larfb when 1 < nb < k; m, n, k > 0.
+func Ormql[T Float](kn *Kern[T], nb int, left, notran bool, m, n, k int, a []T, lda int, tau []T, c []T, ldc int) {
+	nq, nw := n, m
+	if left {
+		nq, nw = m, n
+	}
+	const nbmin = 2
+	if nb < nbmin || nb >= k {
+		// Use unblocked code.
+		Orm2l(kn, left, notran, m, n, k, a, lda, tau, c, ldc, make([]T, nw))
+		return
+	}
+	// Use blocked code. T has leading dimension nb.
+	ldwork := nw
+	ldt := nb
+	work := make([]T, ldwork*nb)
+	t := make([]T, ldt*nb)
+	var i1, i2, i3 int
+	if (left && notran) || (!left && !notran) {
+		i1, i2, i3 = 1, k, nb
+	} else {
+		i1, i2, i3 = ((k-1)/nb)*nb+1, 1, -nb
+	}
+	mi, ni := m, n
+	for i := i1; (i3 > 0 && i <= i2) || (i3 < 0 && i >= i2); i += i3 {
+		ib := min(nb, k-i+1)
+		// Form the triangular factor of the block reflector H = H(i+ib-1) ... H(i).
+		LarftBC(kn, nq-k+i+ib-1, ib, a[(i-1)*lda:], lda, tau[i-1:], t, ldt)
+		if left {
+			// H or H**T is applied to C(1:m-k+i+ib-1,1:n).
+			mi = m - k + i + ib - 1
+			LarfbBCL(kn, notran, mi, ni, ib, a[(i-1)*lda:], lda, t, ldt, c, ldc, work, ldwork)
+		} else {
+			// H or H**T is applied to C(1:m,1:n-k+i+ib-1).
+			ni = n - k + i + ib - 1
+			LarfbBCR(kn, notran, mi, ni, ib, a[(i-1)*lda:], lda, t, ldt, c, ldc, work, ldwork)
+		}
+	}
+}
+
+// Ormtr is xORMTR (dormtr.f): it overwrites the m x n matrix c with Q*C, Q**T*C,
+// C*Q or C*Q**T, Q the orthogonal matrix Sytrd (upper or lower, as upper says)
+// reduced the nq x nq matrix a with (nq = m for left, n for right). m, n > 0.
+func Ormtr[T Float](kn *Kern[T], nb int, left, upper, notran bool, m, n int, a []T, lda int, tau []T, c []T, ldc int) {
+	nq := n
+	if left {
+		nq = m
+	}
+	if nq == 1 {
+		return
+	}
+	mi, ni := m, n
+	i1, i2 := 1, 1
+	if left {
+		mi = m - 1
+		i1 = 2
+	} else {
+		ni = n - 1
+		i2 = 2
+	}
+	if upper {
+		// Q was determined by a call to Sytrd with UPLO = 'U'.
+		Ormql(kn, nb, left, notran, mi, ni, nq-1, a[lda:], lda, tau, c, ldc)
+	} else {
+		// Q was determined by a call to Sytrd with UPLO = 'L'.
+		Ormqr(kn, nb, left, notran, mi, ni, nq-1, a[1:], lda, tau, c[(i1-1)+(i2-1)*ldc:], ldc)
+	}
+}
+
+// Syevd is xSYEVD (dsyevd.f): Syev with the divide and conquer Stedc in place of
+// Steqr, the eigenvectors being those of the tridiagonal matrix multiplied by the
+// reflectors of Sytrd with Ormtr. The scaling, the output and info are Syev's
+// (info > 0: Sterf or Stedc failed, see Stedc). n > 0.
+func Syevd[T Float](kn *Kern[T], wantz, upper bool, n int, a []T, lda int, w []T) (info int) {
+	if n == 1 {
+		w[0] = a[0]
+		if wantz {
+			a[0] = 1
+		}
+		return 0
+	}
+	// Get the machine constants.
+	safmin := SafeMin[T]()
+	eps := epsPrec[T]()
+	smlnum := T(safmin / eps)
+	bignum := T(1 / smlnum)
+	rmin := sqrt(smlnum)
+	rmax := sqrt(bignum)
+	// Scale the matrix to the allowable range, if necessary.
+	anrm := Lansy(upper, n, a, lda)
+	iscale := false
+	var sigma T
+	if anrm > 0 && anrm < rmin {
+		iscale = true
+		sigma = T(rmin / anrm)
+	} else if anrm > rmax {
+		iscale = true
+		sigma = T(rmax / anrm)
+	}
+	if iscale {
+		typ := byte('L')
+		if upper {
+			typ = 'U'
+		}
+		Lascl(typ, 1, sigma, n, n, a, lda)
+	}
+	// Reduce the symmetric matrix to tridiagonal form.
+	e := make([]T, n)
+	tau := make([]T, n)
+	Sytrd(kn, NBTRD, NXTRD, upper, n, a, lda, w, e, tau)
+	// For eigenvalues only, call Sterf. For eigenvectors, call Stedc to get the
+	// eigenvectors of the tridiagonal matrix, then Ormtr to multiply them by Q.
+	if !wantz {
+		info = Sterf(n, w, e)
+	} else {
+		z := make([]T, n*n)
+		info = Stedc(kn, 2, n, w, e, z, n)
+		Ormtr(kn, NBORM, true, upper, true, n, n, a, lda, tau, z, n)
+		Lacpy(n, n, z, n, a, lda)
+	}
+	// If the matrix was scaled, then rescale the eigenvalues appropriately.
+	if iscale {
+		Scal(n, T(1/sigma), w, 1)
+	}
+	return info
+}
