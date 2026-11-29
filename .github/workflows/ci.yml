@@ -59,7 +59,11 @@ jobs:
           # Count the uncovered blocks: `go tool cover -func` rounds to one
           # decimal, and a gate on its total passed at 99.98% with two
           # statements never run.
-          go run github.com/go-fleettools/fleettools/cmd/covblocks@v0.27.0 cover.out
+          # covblocks is a `tool` of the internal/cmd module: `go run
+          # pkg@version` asks sum.golang.org about the module's LATEST
+          # release (deprecation check), so every new fleettools tag broke
+          # this step until the checksum database caught up.
+          (cd internal/cmd && go tool covblocks ../../cover.out)
 
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
