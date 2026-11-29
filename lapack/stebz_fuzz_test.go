@@ -84,7 +84,16 @@ func fuzzStebz[T float](t *testing.T, n8 uint8, seed uint64, irange uint8, byBlo
 	if m < 0 || m > n || nsplit < 0 || nsplit > n || info < 0 || info > 4 {
 		t.Fatalf("m %d nsplit %d info %d for n %d", m, nsplit, info, n)
 	}
-	if !finite || info != 0 {
+	if !finite {
+		// Non-finite data: Stein is still driven, to prove it neither panics nor
+		// loops (its iteration count is bounded), whatever it returns.
+		if byBlock && info == 0 {
+			z, ifail := make([]T, max(n*n, 1)), make([]int, n)
+			ref.Stein(n, d, e, m, w, ib, is, z, max(n, 1), ifail)
+		}
+		return
+	}
+	if info != 0 {
 		return
 	}
 	// The Gershgorin bound of the matrix, with room for rounding.

@@ -1,6 +1,7 @@
 package ref
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"math/rand/v2"
@@ -133,6 +134,30 @@ func steinRun[T Float](t *testing.T) {
 	}
 	t.Logf("worst residual/gamma_{%dn} bound %.3g, orthogonality/gamma_{%dn} bound %.3g over %d matrices",
 		steinKRes, wres, steinKOrth, worth, cases)
+}
+
+// TestSteinGap: two copies of the 3x3 matrix tridiag(1,2,1) glued by an off-diagonal
+// of size g give three pairs of eigenvalues about g and g/2 apart. The pairs are
+// close, but only the reorthogonalization of dstein.f (which applies to a gap up
+// to 1e-3 of the norm) keeps their eigenvectors orthogonal: without it they are
+// orthogonal to eps/gap only. With g = 1e-3 the gaps are 1.25e-4 to 2.5e-4 of the
+// norm, between ortol/10 and ortol, so a threshold ten times smaller or a missing
+// reorthogonalization shows as an orthogonality ratio above 1 (3.15 and 1.85,
+// float64 and float32, with ortol/10). The smaller g put the computed eigenvalues
+// of a pair within the shift pertol of each other; the bounds hold with or
+// without that shift (see the comment in Stein).
+func TestSteinGap(t *testing.T) {
+	t.Run("float64", steinGap[float64])
+	t.Run("float32", steinGap[float32])
+}
+
+func steinGap[T Float](t *testing.T) {
+	for _, g := range []float64{1e-3, 3e-4, 1e-14, 1e-15, 1e-7} {
+		d := []T{2, 2, 2, 2, 2, 2}
+		e := []T{1, 1, T(g), 1, 1}
+		r, o := steinCheck(t, fmt.Sprintf("glued g=%g", g), d, e, 0, 0)
+		t.Logf("g=%g: residual ratio %.3g, orthogonality ratio %.3g", g, r, o)
+	}
 }
 
 func TestSteinEdges(t *testing.T) {

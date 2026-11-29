@@ -20,6 +20,12 @@ import (
 // is in docs/design.md, decision 14; the constant is at least four times it.
 const stebzK = 8
 
+// stebzKDefault is a tighter pin than the stated bound, on the same quantity: the
+// eigenvalues Stebz returns for abstol = 0 are measured well inside it (the worst
+// ratio is logged by TestStebz), and a default tolerance several times looser
+// than ulp*norm would leave stebzK untouched but not this.
+const stebzKDefault = 2
+
 // sturmCount is O-sturm: the number of eigenvalues of the tridiagonal matrix
 // (d, e) below x, as the negative pivots of T - x I, in 256 bits.
 func sturmCount[T Float](d, e []T, x *big.Float) int {
@@ -78,6 +84,51 @@ func trueEigs[T Float](d, e []T) (lam []*big.Float, norm float64) {
 	return lam, norm
 }
 
+// blockwise is the exact eigenvalues of every unreduced block of (d, e), as
+// Stebz splits it, all ascending, each with the scale max(|gl|, |gu|) of its own
+// block's Gershgorin interval: the quantity the bound of Stebz is stated in.
+func blockwise[T Float](t *testing.T, d, e []T) (lam []*big.Float, scale []float64) {
+	t.Helper()
+	n := len(d)
+	w, ib, is := make([]T, n), make([]int, n), make([]int, n)
+	_, ns, info := Stebz(1, true, n, 0, 0, 0, 0, 0, d, e, w, ib, is)
+	if info != 0 {
+		t.Fatalf("blockwise: stebz info %d", info)
+	}
+	type pair struct {
+		l *big.Float
+		s float64
+	}
+	var all []pair
+	b0 := 0
+	for k := 0; k < ns; k++ {
+		b1 := is[k]
+		bd, be := d[b0:b1], e[b0:max(b1-1, b0)]
+		l, _ := trueEigs(bd, be)
+		gl, gu := math.Inf(1), math.Inf(-1)
+		for i := range bd {
+			r := 0.0
+			if i > 0 {
+				r += math.Abs(float64(be[i-1]))
+			}
+			if i < len(bd)-1 {
+				r += math.Abs(float64(be[i]))
+			}
+			gl, gu = min(gl, float64(bd[i])-r), max(gu, float64(bd[i])+r)
+		}
+		s := max(math.Abs(gl), math.Abs(gu), 1e-300)
+		for _, x := range l {
+			all = append(all, pair{x, s})
+		}
+		b0 = b1
+	}
+	slices.SortFunc(all, func(a, b pair) int { return a.l.Cmp(b.l) })
+	for _, p := range all {
+		lam, scale = append(lam, p.l), append(scale, p.s)
+	}
+	return lam, scale
+}
+
 func errOf[T Float](w T, l *big.Float) float64 {
 	v, _ := bg().Abs(bg().Sub(oracle.B(w), l)).Float64()
 	return v
@@ -131,20 +182,22 @@ func stebzRun[T Float](t *testing.T) {
 			}
 			d, e := stebzMatrix[T](kind, n, rng)
 			n = len(d)
-			lam, norm := trueEigs(d, e)
-			tol := stebzK * ulp * norm
+			_, norm := trueEigs(d, e)
+			lam, scale := blockwise(t, d, e)
 			check := func(what string, got []T, first int) {
 				t.Helper()
 				for i, w := range got {
-					r := errOf(w, lam[first+i]) / (ulp * norm)
+					r := errOf(w, lam[first+i]) / (ulp * scale[first+i])
 					if !(r <= stebzK) {
-						t.Fatalf("%s %s n=%d: w[%d]=%v, eigenvalue %v, error/(ulp*norm) = %.3g", kind, what, n, i, w, lam[first+i], r)
+						t.Fatalf("%s %s n=%d: w[%d]=%v, eigenvalue %v, error/(ulp*block norm) = %.3g", kind, what, n, i, w, lam[first+i], r)
+					}
+					if !(r <= stebzKDefault) {
+						t.Fatalf("%s %s n=%d: w[%d]=%v, error/(ulp*block norm) = %.3g, above the pinned %d", kind, what, n, i, w, r, stebzKDefault)
 					}
 					worst = max(worst, r)
 				}
 				count += len(got)
 			}
-			_ = tol
 			for _, byBlock := range []bool{false, true} {
 				for _, abstol := range []T{0, T(1e-3 * norm)} {
 					w, ib, is := make([]T, n), make([]int, n), make([]int, n)
@@ -472,6 +525,14 @@ func stebzDiscard0[T Float](t *testing.T) {
 	}
 	if got, tf := run([]T{1, 2}, 1, 1, 0, 0, 0, -1, 10, 5); len(got) != 2 || !tf {
 		t.Fatalf("too few upper: %v %v", got, tf)
+	}
+	// A value exactly on wlu (wul) is discarded too: "at or below", "at or above".
+	// The order of w is the order of the blocks, so a smaller value follows it.
+	if got, tf := run([]T{5, 2, 1}, 2, 3, 0, 3, 0, 2, 100, 200); !slices.Equal(got, []T{5, 1}) || tf {
+		t.Fatalf("on wlu: %v %v", got, tf)
+	}
+	if got, tf := run([]T{1, 4, 5}, 1, 2, 0, 3, 0, -100, 4, 200); !slices.Equal(got, []T{1, 5}) || tf {
+		t.Fatalf("on wul: %v %v", got, tf)
 	}
 	_ = fmt.Sprint
 }

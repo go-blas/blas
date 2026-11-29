@@ -98,6 +98,13 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 				// perturbation.
 				if jblk > 1 {
 					pertol := T(10 * abs(T(eps*xj)))
+					// Ported as it stands. Without it the bounds of TestStein and
+					// TestSteinGap still hold (measured, with pairs of computed
+					// eigenvalues 1e-15 apart): the two factorizations of the same
+					// shift get different random starts, and the Gram-Schmidt step
+					// below separates the two vectors either way; the shift only
+					// changes the rate of convergence by about 10 eps, so no
+					// assertion on the output can tell the two apart.
 					if T(xj-xjm) < pertol {
 						xj = T(xjm + pertol)
 					}
@@ -134,7 +141,11 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 							for i := gpind; i <= j-1; i++ {
 								zi := z[b1-1+(i-1)*ldz : b1-1+(i-1)*ldz+blksiz]
 								ztr := -Dot(blksiz, x, 1, zi, 1)
-								Axpy(blksiz, ztr, zi, 1, x, 1)
+								// Axpy's quick return for a zero multiplier is the
+								// caller's, as DAXPY's is (a zero here may be -0).
+								if ztr != 0 {
+									Axpy(blksiz, ztr, zi, 1, x, 1)
+								}
 							}
 						}
 					}
