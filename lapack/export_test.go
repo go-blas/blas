@@ -60,6 +60,23 @@ func SetSmlsiz(t testing.TB, n int) {
 	t.Cleanup(func() { ref.Smlsiz = old })
 }
 
+// SetMaxItLaed4 sets the iterations Laed4 allows per root (30) and SetMaxItLaed6
+// those of Laed6, so that a test can make the secular equation solvers fail.
+func SetMaxItLaed4(t testing.TB, n int) {
+	t.Helper()
+	old := ref.MaxItLaed4
+	ref.MaxItLaed4 = n
+	t.Cleanup(func() { ref.MaxItLaed4 = old })
+}
+
+// SetMaxItLaed6 is SetMaxItLaed4 for Laed6.
+func SetMaxItLaed6(t testing.TB, n int) {
+	t.Helper()
+	old := ref.MaxItLaed6
+	ref.MaxItLaed6 = n
+	t.Cleanup(func() { ref.MaxItLaed6 = old })
+}
+
 // SetRecomputeW turns the recomputation of the vector z in Laed3 (dlaed3.f:259-275)
 // on or off for the rest of the test.
 func SetRecomputeW(t testing.TB, on bool) {

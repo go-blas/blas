@@ -155,7 +155,7 @@ func laed4Bisection[T Float](t *testing.T) {
 			}
 		}
 	}
-	t.Logf("worst |lambda-root| / (gamma_8 max|d|) = %.3g", worst)
+	t.Logf("worst |lambda-root| / (laed4K eps max(|d_j|, |d_n|+rho)) = %.3g", worst)
 }
 
 // TestLaed4NoConvergence: with the iteration limits at 0 the iterations of the two

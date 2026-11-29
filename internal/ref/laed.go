@@ -305,6 +305,22 @@ func Laed6[T Float](kniter int, orgati bool, rho T, d, z []T, finit T) (tau T, i
 	return tau, info
 }
 
+// laed4A0 is the replacement of A = 0 when C = 0 too, in the first step of Laed4
+// (dlaed4.f:631, "IF( A.EQ.ZERO )"): a unchanged when it is not zero. The two
+// zeros together need an exact cancellation that no data searched reached (40
+// million dyadic and random secular equations, both precisions), so the branch is
+// a function that its own test calls, with ZI, ZIP1 the entries i and i+1 of z and
+// DELI, DELIP1 those of delta.
+func laed4A0[T Float](a T, orgati bool, zi, zip1, deli, delip1, dd T) T {
+	switch {
+	case a != 0:
+		return a
+	case orgati:
+		return T(T(zi*zi) + T(T(delip1*delip1)*dd))
+	}
+	return T(T(zip1*zip1) + T(T(deli*deli)*dd))
+}
+
 // MaxItLaed4 is the iteration limit of Laed4 (MAXIT in dlaed4.f).
 var MaxItLaed4 = 30
 
@@ -604,13 +620,7 @@ func Laed4[T Float](n, i int, d, z, delta []T, rho T) (dlam T, info int) {
 		b = T(T(delta[i-1]*delta[ip1-1]) * w)
 		switch {
 		case c == 0:
-			if a == 0 {
-				if orgati {
-					a = T(T(z[i-1]*z[i-1]) + T(T(delta[ip1-1]*delta[ip1-1])*T(dpsi+dphi)))
-				} else {
-					a = T(T(z[ip1-1]*z[ip1-1]) + T(T(delta[i-1]*delta[i-1])*T(dpsi+dphi)))
-				}
-			}
+			a = laed4A0(a, orgati, z[i-1], z[ip1-1], delta[i-1], delta[ip1-1], T(dpsi+dphi))
 			eta = T(b / a)
 		case a <= 0:
 			eta = T(T(a-sqrt(abs(T(T(a*a)-T(T(4*b)*c))))) / T(2*c))

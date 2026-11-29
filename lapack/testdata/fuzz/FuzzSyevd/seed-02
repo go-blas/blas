@@ -1,0 +1,8 @@
+go test fuzz v1
+uint8(35)
+uint64(3)
+bool(false)
+bool(true)
+uint8(0)
+int8(1)
+int8(0)
