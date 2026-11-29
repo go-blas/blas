@@ -155,3 +155,38 @@ func laed4Rough[T Float](t *testing.T) {
 		}
 	}
 }
+
+// TestLaed4Laed6Failure makes Laed6 fail at once (no iteration allowed) and checks
+// that Laed4 reports the failure as its own INFO instead of using the unconverged
+// step: whenever the failing Laed6 changes the outcome of Laed4, INFO must be set.
+func TestLaed4Laed6Failure(t *testing.T) {
+	t.Run("float64", laed4Laed6Failure[float64])
+	t.Run("float32", laed4Laed6Failure[float32])
+}
+
+func laed4Laed6Failure[T Float](t *testing.T) {
+	defer func(old int) { MaxItLaed6 = old }(MaxItLaed6)
+	rng := rand.New(rand.NewPCG(33, 34))
+	changed := 0
+	for r := 0; r < 100000; r++ {
+		n := 3 + r%10
+		d, z, rho := roughSecular[T](n, rng)
+		delta := make([]T, n)
+		for i := 1; i <= n; i++ {
+			MaxItLaed6 = 40
+			lam0, info0 := Laed4(n, i, d, z, delta, rho)
+			MaxItLaed6 = 0
+			lam1, info1 := Laed4(n, i, d, z, delta, rho)
+			if info0 == 0 && (lam0 != lam1 || info1 != 0) {
+				changed++
+				if info1 == 0 {
+					t.Fatalf("round %d n=%d i=%d: Laed6 failed but Laed4 reports INFO 0", r, n, i)
+				}
+			}
+		}
+	}
+	if changed == 0 {
+		t.Fatal("no case reached Laed6")
+	}
+	t.Logf("%d cases where a failing Laed6 changed the outcome", changed)
+}
