@@ -43,10 +43,8 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 	if n == 0 || m == 0 {
 		return 0
 	}
-	if n == 1 {
-		z[0] = 1
-		return 0
-	}
+	// n == 1 needs no case of its own: the one block has blksiz 1, which sets
+	// z[0] = 1 below, as dstein.f does after its own early return.
 	const extra = 2 // iterations after the norm reaches the stopping criterion
 	eps := epsPrec[T]()
 	seed := [4]int{1, 1, 1, 1}

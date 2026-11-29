@@ -349,71 +349,7 @@ func Stebz[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, absto
 
 	// For irange 3, (wl, wu] holds eigenvalues nwl+1..nwu: discard the extra ones.
 	if irange == 3 {
-		imm := 0
-		idiscl := il - 1 - nwl
-		idiscu := nwu - iu
-		if idiscl > 0 || idiscu > 0 {
-			for je := 0; je < m; je++ {
-				switch {
-				case w[je] <= wlu && idiscl > 0:
-					idiscl--
-				case w[je] >= wul && idiscu > 0:
-					idiscu--
-				default:
-					w[imm] = w[je]
-					iblock[imm] = iblock[je]
-					imm++
-				}
-			}
-			m = imm
-		}
-		if idiscl > 0 || idiscu > 0 {
-			// Bad arithmetic (N(w) not monotone): some eigenvalues to discard are
-			// not in (wl, wlu] or (wul, wu], so kill the smallest idiscl and the
-			// largest idiscu of those left.
-			if idiscl > 0 {
-				wkill := wu
-				for jdisc := 0; jdisc < idiscl; jdisc++ {
-					iw := -1
-					for je := 0; je < m; je++ {
-						if iblock[je] != 0 && (w[je] < wkill || iw < 0) {
-							iw = je
-							wkill = w[je]
-						}
-					}
-					if iw >= 0 {
-						iblock[iw] = 0
-					}
-				}
-			}
-			if idiscu > 0 {
-				wkill := wl
-				for jdisc := 0; jdisc < idiscu; jdisc++ {
-					iw := -1
-					for je := 0; je < m; je++ {
-						if iblock[je] != 0 && (w[je] > wkill || iw < 0) {
-							iw = je
-							wkill = w[je]
-						}
-					}
-					if iw >= 0 {
-						iblock[iw] = 0
-					}
-				}
-			}
-			imm = 0
-			for je := 0; je < m; je++ {
-				if iblock[je] != 0 {
-					w[imm] = w[je]
-					iblock[imm] = iblock[je]
-					imm++
-				}
-			}
-			m = imm
-		}
-		if idiscl < 0 || idiscu < 0 {
-			toofew = true
-		}
+		m, toofew = stebzDiscard(m, w, iblock, il, iu, nwl, nwu, wl, wlu, wul, wu)
 	}
 
 	// ORDER 'B' leaves the eigenvalues sorted by block; 'E' sorts them overall.
@@ -441,4 +377,72 @@ func Stebz[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, absto
 		info += 2
 	}
 	return m, nsplit, info
+}
+
+// stebzDiscard drops, for RANGE 'I', the eigenvalues of (wl, wu] beyond il..iu:
+// the idiscl lowest (those at or below wlu) and the idiscu highest (at or above
+// wul). When the count function was not monotone and too few were found that way,
+// it kills the smallest and largest of those left. It returns the new count and
+// whether too few eigenvalues remain (INFO += 2).
+func stebzDiscard[T Float](m int, w []T, iblock []int, il, iu, nwl, nwu int, wl, wlu, wul, wu T) (int, bool) {
+	idiscl := il - 1 - nwl
+	idiscu := nwu - iu
+	if idiscl > 0 || idiscu > 0 {
+		imm := 0
+		for je := 0; je < m; je++ {
+			switch {
+			case w[je] <= wlu && idiscl > 0:
+				idiscl--
+			case w[je] >= wul && idiscu > 0:
+				idiscu--
+			default:
+				w[imm] = w[je]
+				iblock[imm] = iblock[je]
+				imm++
+			}
+		}
+		m = imm
+	}
+	if idiscl > 0 || idiscu > 0 {
+		if idiscl > 0 {
+			wkill := wu
+			for jdisc := 0; jdisc < idiscl; jdisc++ {
+				iw := -1
+				for je := 0; je < m; je++ {
+					if iblock[je] != 0 && (w[je] < wkill || iw < 0) {
+						iw = je
+						wkill = w[je]
+					}
+				}
+				if iw >= 0 {
+					iblock[iw] = 0
+				}
+			}
+		}
+		if idiscu > 0 {
+			wkill := wl
+			for jdisc := 0; jdisc < idiscu; jdisc++ {
+				iw := -1
+				for je := 0; je < m; je++ {
+					if iblock[je] != 0 && (w[je] > wkill || iw < 0) {
+						iw = je
+						wkill = w[je]
+					}
+				}
+				if iw >= 0 {
+					iblock[iw] = 0
+				}
+			}
+		}
+		imm := 0
+		for je := 0; je < m; je++ {
+			if iblock[je] != 0 {
+				w[imm] = w[je]
+				iblock[imm] = iblock[je]
+				imm++
+			}
+		}
+		m = imm
+	}
+	return m, idiscl < 0 || idiscu < 0
 }

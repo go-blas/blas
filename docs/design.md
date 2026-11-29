@@ -689,6 +689,39 @@ returns.
     meant to narrow. The NumPy `eigh`/`eigvalsh` comparison is measured before
     the v0.7.0 release.
 
+14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
+    `stein`, `lagtf`, `lagts`, `larnv`, `laruv` (`internal/ref`, both precisions).**
+    Ported from Reference-LAPACK 3.12.0. Not exposed in the package layer yet.
+    The test bounds are asserted against 256-bit oracles (O-sturm: the Sturm count
+    in `big.Float`, the exact eigenvalues by 200 bisection steps; O-res and the
+    Gram matrix for the vectors), with a constant at least four times the worst
+    ratio measured:
+
+    | routine | statement (256-bit) | constant | worst measured, f64 / f32 | margin |
+    |---|---|---|---|---|
+    | `Lagtf`+`Lagts` | `max|r_i| <= gamma_k ‖T-λI‖∞ ‖x‖∞` | k = 12 | 0.151 / 0.174 | 5.7x |
+    | `Stebz` | `|w_i - λ_i| <= K ulp max(|gl|,|gu|)` (abstol = 0) | K = 8 | 1.08 / 1.04 (in ulp·‖T‖) | 7.4x |
+    | `Stein` residual | `‖T z - w z‖₂ <= gamma_{30n} ‖T‖_F` | 30n | 0.040 / 0.089 | 11x |
+    | `Stein` orthogonality | `‖ZᵀZ - I‖_F <= gamma_{60n} sqrt(m)` | 60n | 0.17 / 0.12 | 5.8x |
+
+    The design note proposed k = 8 for `Lagtf`+`Lagts`; at 8 the worst ratio was
+    0.261 (float32), a margin of 3.8x, below the required 4x, so it is 12. The
+    orthogonality of `Stein` is bounded at 60n and not 30n for the same reason
+    (0.344 at 30n, 2.9x). Both are measured over about 6000 tridiagonal systems or
+    86 matrices (random, split by zero or tiny off-diagonals, Wilkinson, glued
+    Wilkinson, clustered, graded; orders 2 to 42; ranges A, V, I; orders B, E).
+
+    *Ported with these choices.* `ilaenv` for `xSTEBZ` is the constant 1, so
+    `xLAEBZ` runs its serial loop only (`NBMIN` = 0); the non-IEEE branches are
+    dropped. The bisection step count `ITMAX = INT(...) + 2` is clamped to
+    [0, 2200] (the reference takes `INT` of a NaN or of an infinity for a NaN or
+    infinite entry). `Laebz` returns the queue length reached when it overflows
+    (the reference leaves it unset). The Fortran `MAX`/`MIN` ignore a NaN
+    argument, as `fmaxF`/`fminF` do, and `Larnv` with `IDIST = 3` uses the
+    float64 math functions in both precisions. `Stein` starts from the fixed seed
+    (1,1,1,1) of the reference, so it is deterministic. `MaxItsStein` is a test
+    hook for the `INFO > 0` path.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
