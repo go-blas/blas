@@ -222,7 +222,9 @@ func Laed6[T Float](kniter int, orgati bool, rho T, d, z []T, finit T) (tau T, i
 		ddf = T(ddf + temp3)
 	}
 	f := T(finit + T(tau*fc))
-	if abs(f) > 0 {
+	// dlaed6.f:313 is IF( ABS(F).LE.ZERO ) GO TO 60: written as a negation so
+	// that a NaN f iterates (and fails with info 1), as in the reference.
+	if !(abs(f) <= 0) {
 		if f <= 0 {
 			lbd = tau
 		} else {

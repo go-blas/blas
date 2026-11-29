@@ -192,6 +192,33 @@ func TestLaed4NoConvergence(t *testing.T) {
 	}
 }
 
+// SyevdOrmNB follows dormql.f: NB = (LLWRK2-TSIZE)/n below the workspace of the
+// blocked code (n = 79: 30), unblocked while that is under 2 (n = 34), and 32 above
+// (n = 80) or when n-1 <= 32 anyway.
+func TestSyevdOrmNB(t *testing.T) {
+	for _, c := range []struct{ n, want int }{{33, 32}, {79, 30}, {80, 32}, {200, 32}} {
+		if got := SyevdOrmNB(c.n); got != c.want {
+			t.Errorf("SyevdOrmNB(%d) = %d, want %d", c.n, got, c.want)
+		}
+	}
+	if got := SyevdOrmNB(34); got >= 2 {
+		t.Errorf("SyevdOrmNB(34) = %d, want unblocked (< 2)", got)
+	}
+}
+
+// A NaN f is not "ABS(F).LE.ZERO" (dlaed6.f:313): the reference iterates and
+// never converges, info 1.
+func TestLaed6NaNF(t *testing.T) {
+	d := []float64{1, 2, 3}
+	z := []float64{0.5, 0.5, 0.7}
+	nan := math.NaN()
+	for _, org := range []bool{true, false} {
+		if _, info := Laed6(1, org, 0.7, d, z, nan); info != 1 {
+			t.Fatalf("laed6 orgati=%v finit NaN: info %d, want 1", org, info)
+		}
+	}
+}
+
 func TestLaed6NoConvergence(t *testing.T) {
 	old6 := MaxItLaed6
 	defer func() { MaxItLaed6 = old6 }()

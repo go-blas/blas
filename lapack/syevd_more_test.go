@@ -329,27 +329,43 @@ func FuzzSyevd(f *testing.F) {
 	f.Add(uint8(40), uint64(4), false, false, uint8(3), int8(0), int8(0))
 	f.Add(uint8(2), uint64(5), true, true, uint8(2), int8(-1), int8(0))
 	f.Add(uint8(47), uint64(6), true, true, uint8(0), int8(2), int8(1))
+	f.Add(uint8(44), uint64(7), true, false, uint8(0), int8(0), int8(0))
 	f.Fuzz(func(t *testing.T, n8 uint8, seed uint64, vec, up bool, flavor uint8, dl, dlen int8) {
+		if seed%2 == 1 {
+			lapack.SetSmlsiz(t, 4)
+		}
+		// Bit 1 of the seed picks the precision, so that the corpus of float64 inputs
+		// keeps its meaning.
+		if seed&2 != 0 {
+			fuzzSyevd(t, dimpls32[0], dimpls32[1], n8, seed, vec, up, flavor, dl, dlen)
+		} else {
+			fuzzSyevd(t, dimpls64[0], dimpls64[1], n8, seed, vec, up, flavor, dl, dlen)
+		}
+	})
+}
+
+// fuzzSyevd is the body of FuzzSyevd in one precision; lp and nl are the lapack
+// and netlib entry points. The residual, the column residual and the orthogonality
+// are bounded as in TestSyevd, by gamma_{kSyevd(n)} against the exact products.
+func fuzzSyevd[T float](t *testing.T, lp, nl dimpl[T], n8 uint8, seed uint64, vec, up bool, flavor uint8, dl, dlen int8) {
+	{
 		n := int(n8) % 48
 		rng := newRNG(seed)
 		lda := max(0, n+int(dl)%3)
-		a := make([]float64, max(0, matLen(n, n, lda)+int(dlen)%3))
+		a := make([]T, max(0, matLen(n, n, lda)+int(dlen)%3))
 		for i := range a {
-			a[i] = rng.NormFloat64()
+			a[i] = T(rng.NormFloat64())
 		}
 		plant(a, seed, flavor)
-		w := make([]float64, max(0, n+int(dlen)%2))
+		w := make([]T, max(0, n+int(dlen)%2))
 		jz := lapack.EigenvaluesOnly
 		if vec {
 			jz = lapack.EigenvaluesAndVectors
 		}
 		a1, a2 := clone(a), clone(a)
 		w1, w2 := clone(w), clone(w)
-		if seed%2 == 1 {
-			lapack.SetSmlsiz(t, 4)
-		}
-		i1, e1 := lapack.Dsyevd(jz, uploOf(up), n, a1, lda, w1)
-		i2, e2 := netlib.Dsyevd(jz, uploOf(up), n, a2, lda, w2)
+		i1, e1 := lp.syevd(jz, uploOf(up), n, a1, lda, w1)
+		i2, e2 := nl.syevd(jz, uploOf(up), n, a2, lda, w2)
 		if !sameErr(e1, e2) || i1 != i2 {
 			t.Fatalf("lapack (info %d, %v) and netlib (info %d, %v) disagree", i1, e1, i2, e2)
 		}
@@ -367,31 +383,13 @@ func FuzzSyevd(f *testing.F) {
 		if !vec {
 			return
 		}
-		at := func(i, j int) float64 {
-			if (up && i > j) || (!up && i < j) {
-				i, j = j, i
-			}
-			return a[i+j*lda]
-		}
-		var anorm float64
+		ab := symFull(a, n, lda, up)
+		norm := fro(ab)
+		res := sub(mul(ab, toBM(a1, n, n, lda)), scaleCols(a1, n, lda, w1))
+		record(t, tag[T]("fuzz syevd AZ-ZL"), ratio[T](fro(res), norm, kSyevd(n)))
 		for j := 0; j < n; j++ {
-			for i := 0; i < n; i++ {
-				anorm += at(i, j) * at(i, j)
-			}
+			record(t, tag[T]("fuzz syevd column residual"), ratio[T](colNorm2(res, j), norm, kSyevd(n)))
 		}
-		anorm = math.Sqrt(anorm)
-		for k := 0; k < n; k++ {
-			var r2 float64
-			for i := 0; i < n; i++ {
-				s := -w1[k] * a1[i+k*lda]
-				for j := 0; j < n; j++ {
-					s += at(i, j) * a1[j+k*lda]
-				}
-				r2 += s * s
-			}
-			if math.Sqrt(r2) > 1e-11*float64(n)*(anorm+1e-300) {
-				t.Fatalf("residual of eigenpair %d: %g, ||A|| %g", k, math.Sqrt(r2), anorm)
-			}
-		}
-	})
+		record(t, tag[T]("fuzz syevd Z'Z-I"), ratio[T](orthDefect(a1, n, lda), bf().Sqrt(bf().SetInt64(int64(n))), kSyevd(n)))
+	}
 }

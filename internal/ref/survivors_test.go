@@ -113,7 +113,7 @@ func syevdOrderOne[T Float](t *testing.T) {
 		}
 		for _, wantz := range []bool{false, true} {
 			a, w := []T{x}, []T{0}
-			if info := Syevd(kn, wantz, r%3 == 0, 1, a, 1, w); info != 0 || w[0] != x {
+			if info := Syevd(kn, NBORM, wantz, r%3 == 0, 1, a, 1, w); info != 0 || w[0] != x {
 				t.Fatalf("x=%g wantz=%v: info %d w %g", x, wantz, info, w[0])
 			}
 			if wantz && a[0] != 1 {

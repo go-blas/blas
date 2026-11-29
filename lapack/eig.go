@@ -243,7 +243,7 @@ func syevd[T real](name string, kn *ref.Kern[T], jobz Jobz, up blas.Uplo, n int,
 	if p := check.SyevLens(n, lda, len(a), len(w)); p != 0 { // guard
 		return -p, argErr(name, p)
 	}
-	return ref.Syevd(kn, jobz == EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
+	return ref.Syevd(kn, ormNB, jobz == EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
 }
 
 // Dormtr overwrites the m x n matrix c with Q*C (side Left, trans NoTrans), Q**T*C

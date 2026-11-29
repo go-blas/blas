@@ -633,18 +633,25 @@ returns.
     on a tridiagonal matrix `T` of order up to 1000: residual and orthogonality
     at `gamma_{30n} ||T||` (the constant of `steqr`); worst 0.0038 / 0.0047 in
     float64 and 0.0035 / 0.0036 in float32. `Laed4`: every root within
-    `64 u max(|d_j|, |d_n| + rho)` of a 256-bit bisection root: the scale and
-    the constant differ from the brief's `gamma_8 max|d_j|`, which does not hold
-    when `rho` is large against the poles (the root then sits near `d_n + rho`);
-    worst 0.129 (float32) / 0.057 (float64).
+    `64 u max(|d_j|, |d_n| + rho)` of a 256-bit bisection root: the scale
+    differs from the brief's `gamma_8 max|d_j|`, which does not hold when `rho`
+    is large against the poles (the root then sits near `d_n + rho`), and that
+    change is justified. The constant 64 is not: it was fitted to the
+    measurements (`laed_test.go`), the worst error being 12 times
+    `gamma_8 max|d_j|` in float64 and 3.97 times in float32, so the bound is
+    a calibrated one, not a derived one; worst 0.129 (float32) / 0.057 (float64)
+    of it.
 
     *The Gu-Eisenstat recomputation is tested, not assumed.* `Laed3` recomputes
     the components of `z` from the computed eigenvalues
     (`dlaed3.f:259-275`), which is what keeps the eigenvectors of close
     eigenvalues orthogonal. The large-order `Stedc` test (`TestStedcLarge`,
-    n up to 1000, runs under `-short`) fails without it: the variable
-    `RecomputeW` turns it off for the test, and `Z^T Z - I` is then 436 times
-    its bound. `RecomputeW`, `MaxItLaed4`, `MaxItLaed6` and `Smlsiz` are package
+    n up to 1000, runs under `-short`) fails without it in float64 only: the
+    variable `RecomputeW` turns it off for the test, and `Z^T Z - I` is then 436
+    times its bound. In float32 the same test passes with `RecomputeW` off (worst
+    orthogonality / bound 0.169), because `gamma_{30n}` at n = 1000 is about
+    1.8e-3, too wide to see the loss; the `lapack`-level `TestSyevd` is what
+    catches it in float32. `RecomputeW`, `MaxItLaed4`, `MaxItLaed6` and `Smlsiz` are package
     variables only so that tests can reach these paths; they are not API.
 
     *Deviations from the reference, and why.* (1) `Laed6`'s `SMALL1` is computed
@@ -652,7 +659,15 @@ returns.
     The `a == 0` fallback of the first step of `Laed4` (`dlaed4.f:631`) is a
     function (`laed4A0`), because 40 million dyadic and random secular
     equations never reached it and it had to be unit-tested directly; the
-    arithmetic is the same. (3) The `Laed4` bound above.
+    arithmetic is the same. (3) The `Laed4` bound above. (4) The block size
+    of `Ormtr` inside `Syevd`. `dsyevd.f` gives `DORMTR` only
+    `LLWRK2 = 1+4n+n^2` of the workspace the query returns (`1+6n+2n^2`), so
+    `DORMQL`/`DORMQR` lower `NB` to `(LLWRK2-TSIZE)/n` (`TSIZE = 65*64`) or go
+    unblocked (`dormql.f`, the `LWORK.LT.LWKOPT` test), for `34 <= n <= 79`;
+    the rounding there differs from a fixed 32. `netlib.Syevd` mirrors the
+    reference (`ref.SyevdOrmNB`), since `netlib` is the exact option; `lapack.Syevd`
+    keeps the block size of `Dormtr` (one seam, `ormNB`), which is the faster
+    choice and within the same bound.
 
     *Calibration of the tests.* `kSyevd(n) = 16n`, `stedcK = 30n`, `laed4K = 64`.
 
@@ -671,8 +686,8 @@ returns.
     8.8, 14.4, 16.9 at 09:04 and 13.6, 13.1, 15.1 at 09:16 on 2026-11-29, so no
     number is published here; the first gap of decision 12 (every `Syev` row is
     slower than NumPy, whose `eigh` is `syevd`) is exactly what this routine is
-    meant to narrow, and the table is an open item of this change, not a
-    result.
+    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison is measured before
+    the v0.7.0 release.
 
 ## What was moved from go-ndarray
 

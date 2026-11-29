@@ -171,7 +171,7 @@ func syevd[T ref.Float](name string, jobz lapack.Jobz, up blas.Uplo, n int, a []
 	if p := check.SyevLens(n, lda, len(a), len(w)); p != 0 { // guard
 		return -p, argErr(name, p)
 	}
-	return ref.Syevd(ref.RefKern[T](), jobz == lapack.EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
+	return ref.Syevd(ref.RefKern[T](), ref.SyevdOrmNB(n), jobz == lapack.EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
 }
 
 // Dormtr is DORMTR: Q*C, Q**T*C, C*Q or C*Q**T for the Q of Dsytrd. See

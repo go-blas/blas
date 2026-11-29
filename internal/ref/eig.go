@@ -1158,11 +1158,30 @@ func Ormtr[T Float](kn *Kern[T], nb int, left, upper, notran bool, m, n int, a [
 	}
 }
 
+// SyevdOrmNB is the block size DORMQL (dormql.f, dormqr.f) ends with when DSYEVD
+// calls DORMTR (dsyevd.f) with the workspace a caller gets from the workspace query,
+// LWORK = 1+6n+2n^2 (the query's answer for n >= 14, where it exceeds 2n+n*NB of
+// DSYTRD): DORMTR is left LLWRK2 = 1+4n+n^2 of it, and DORMQL lowers NB to
+// (LLWRK2-TSIZE)/n, TSIZE = 65*64, when that is less than n*NB+TSIZE, or goes
+// unblocked (NB < 2). The result is the nb of Ormtr; n > 1.
+func SyevdOrmNB(n int) int {
+	const tsize = 65 * 64
+	nb := NBORM
+	llwrk2 := 1 + 4*n + n*n
+	if nb > 1 && nb < n-1 && llwrk2 < n*nb+tsize {
+		nb = (llwrk2 - tsize) / n
+	}
+	return nb
+}
+
 // Syevd is xSYEVD (dsyevd.f): Syev with the divide and conquer Stedc in place of
 // Steqr, the eigenvectors being those of the tridiagonal matrix multiplied by the
 // reflectors of Sytrd with Ormtr. The scaling, the output and info are Syev's
 // (info > 0: Sterf or Stedc failed, see Stedc). n > 0.
-func Syevd[T Float](kn *Kern[T], wantz, upper bool, n int, a []T, lda int, w []T) (info int) {
+//
+// ormNB is the block size handed to Ormtr: the lapack package passes its seam,
+// netlib passes SyevdOrmNB(n), the size the reference ends with.
+func Syevd[T Float](kn *Kern[T], ormNB int, wantz, upper bool, n int, a []T, lda int, w []T) (info int) {
 	if n == 1 {
 		w[0] = a[0]
 		if wantz {
@@ -1206,7 +1225,7 @@ func Syevd[T Float](kn *Kern[T], wantz, upper bool, n int, a []T, lda int, w []T
 	} else {
 		z := make([]T, n*n)
 		info = Stedc(kn, 2, n, w, e, z, n)
-		Ormtr(kn, NBORM, true, upper, true, n, n, a, lda, tau, z, n)
+		Ormtr(kn, ormNB, true, upper, true, n, n, a, lda, tau, z, n)
 		Lacpy(n, n, z, n, a, lda)
 	}
 	// If the matrix was scaled, then rescale the eigenvalues appropriately.
