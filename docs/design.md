@@ -689,6 +689,59 @@ returns.
     meant to narrow. The NumPy `eigh`/`eigvalsh` comparison is measured before
     the v0.7.0 release.
 
+14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
+    `stein`, `lagtf`, `lagts`, `larnv`, `laruv` (`internal/ref`, both precisions).**
+    Ported from Reference-LAPACK 3.12.0. Not exposed in the package layer yet.
+    The test bounds are asserted against 256-bit oracles (O-sturm: the Sturm count
+    in `big.Float`, the exact eigenvalues by 200 bisection steps; O-res and the
+    Gram matrix for the vectors), with a constant at least four times the worst
+    ratio measured:
+
+    | routine | statement (256-bit) | constant | worst measured, f64 / f32 | margin |
+    |---|---|---|---|---|
+    | `Lagtf`+`Lagts` | `max|r_i| <= gamma_k ‖T-λI‖∞ ‖x‖∞` | k = 12 | 0.151 / 0.174 | 5.7x |
+    | `Stebz` | `|w_i - λ_i| <= K ulp max(|gl|,|gu|)` (abstol = 0) | K = 8 | 1.08 / 1.18 (in ulp·block norm) | 6.8x |
+    | `Stein` residual | `‖T z - w z‖₂ <= gamma_{30n} ‖T‖_F` | 30n | 0.040 / 0.089 | 11x |
+    | `Stein` orthogonality | `‖ZᵀZ - I‖_F <= gamma_{60n} sqrt(m)` | 60n | 0.17 / 0.12 | 5.8x |
+
+    The design note proposed k = 8 for `Lagtf`+`Lagts`; at 8 the worst ratio was
+    0.261 (float32), a margin of 3.8x, below the required 4x, so it is 12. The
+    orthogonality of `Stein` is bounded at 60n and not 30n for the same reason
+    (0.344 at 30n, 2.9x). Both are measured over about 6000 tridiagonal systems or
+    86 matrices (random, split by zero or tiny off-diagonals, Wilkinson, glued
+    Wilkinson, clustered, graded; orders 2 to 42; ranges A, V, I; orders B, E).
+
+    *Ported with these choices.* `ilaenv` for `xSTEBZ` is the constant 1, so
+    `xLAEBZ` runs its serial loop only (`NBMIN` = 0); the non-IEEE branches are
+    dropped. The bisection step count `ITMAX = INT(...) + 2` is clamped to
+    [0, 2200] (the reference takes `INT` of a NaN or of an infinity for a NaN or
+    infinite entry). `Laebz` returns the queue length reached when it overflows
+    (the reference leaves it unset). The Fortran `MAX`/`MIN` ignore a NaN
+    argument, as `fmaxF`/`fminF` do, and `Larnv` with `IDIST = 3` uses the
+    float64 math functions in both precisions. `Stein` starts from the fixed seed
+    (1,1,1,1) of the reference, so it is deterministic. `MaxItsStein` is a test
+    hook for the `INFO > 0` path.
+
+    *Further deviations from the reference.* `ITMAX` is computed in float64 for
+    float32 too, so it can differ from `sstebz` by one step. `Stebz` clamps
+    `m += max(im, 0)`, and the discard-kill loops of `stebzDiscard` guard `iw >= 0`
+    (the reference indexes with an unset `IW` when nothing is left to kill).
+    `Stein` has no `n == 1` shortcut: the one block has order 1, which sets the
+    vector to 1 as the reference does after its own early return. `Stein` skips
+    `Axpy` when the Gram-Schmidt multiplier is zero (DAXPY's quick return).
+    `Larnv` with `IDIST = 3` in float32 can differ from `slarnv` by one ulp, since
+    the float64 functions are used; `Stein` uses `IDIST = 2` only. `Stebz` accepts
+    a NaN `vl`/`vu` and invalid ranges: `Xsyevr` (the driver PR) must reject them.
+
+    *Tests that pin more than the bound.* The `Stebz` eigenvalue error is also
+    pinned at 2 ulp·block norm for `abstol = 0` (worst 1.18, so a default
+    tolerance ten times looser, which measured 5.12 at worst, fails), and the bound
+    is per unreduced block, as stated. `TestSteinGap` glues two 3x3 blocks with an
+    off-diagonal giving eigenvalue gaps between 1e-4 and 1e-3 of the norm: with the
+    reorthogonalization threshold ten times smaller the orthogonality ratio is 3.15
+    (float64) and 1.85 (float32). The shift by `pertol` of `Stein` is ported but
+    no assertion distinguishes it (see the comment in `stein.go`).
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
