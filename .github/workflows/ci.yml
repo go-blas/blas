@@ -196,7 +196,10 @@ jobs:
             export ${{ matrix.require }}=1
           fi
           echo "running ${{ matrix.goarch }} under $q (QEMU_CPU=${QEMU_CPU:-default})"
-          GOARCH=${{ matrix.goarch }} go test -short -exec="$q" ./...
+          # -timeout: go test's 10 minutes per package is shorter than the
+          # lapack package takes under ppc64le emulation (the other lanes end
+          # at 5 to 9 minutes); a hang is still cut at 30.
+          GOARCH=${{ matrix.goarch }} go test -short -timeout 30m -exec="$q" ./...
 
   # 386 runs natively on the amd64 runner (the kernel executes 32-bit x86
   # binaries), not under qemu-i386, whose emulation loses x87/SSE state across
