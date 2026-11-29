@@ -106,7 +106,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.3
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      # A `tool` of internal/cmd, run against the library from the root:
+      # `go run pkg@version` would ask sum.golang.org about x/vuln's latest
+      # release (wfaudit go-run-version, fleettools#497).
+      - run: go tool -modfile=internal/cmd/go.mod govulncheck ./...
 
   # Native per-arch execution. amd64/arm64 have GitHub-hosted runners, so the
   # generated assembly runs natively. Each regenerates the committed .s via
