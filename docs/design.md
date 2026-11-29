@@ -742,6 +742,54 @@ returns.
     (float64) and 1.85 (float32). The shift by `pertol` of `Stein` is ported but
     no assertion distinguishes it (see the comment in `stein.go`).
 
+15. **dqds for `Syevr` (S2b, part 2): `Lasq2`..`Lasq6` and `LasrtD`
+    (`internal/ref/lasq.go`, `eigaux.go`).** Ports of `dlasq2`..`dlasq6` (the
+    dqds eigenvalue algorithm on a qd array, LAPACK 3.12.0) and of `dlasrt`
+    with `ID = 'D'`, generic over float32/float64. This follows #17's decision
+    14 (the fallback of `Syevr`); nothing here is reachable from the public API
+    yet. `Lasrt` is now `lasrt(false, ...)`, `LasrtD` is `lasrt(true, ...)`.
+
+    *Constant.* One calibrated bound: the relative error of every eigenvalue,
+    `|lambda_computed - lambda| <= lasqK * n * ulp * lambda`, against a
+    `math/big` oracle (Sturm count by bisection on the tridiagonal, 256 bits).
+
+    | routine | statement | constant | worst measured f64 / f32 | margin |
+    |---|---|---|---|---|
+    | `Lasq2` | each eigenvalue, relative | `lasqK = 32` | 4.37 / 7.28 | 4.4x |
+
+    The worst ratios are over 36300 eigenvalues per precision (11 matrix
+    families: random, graded, growing grades, clusters, split, tiny, flat, the
+    Laplacian, Wilkinson, log-uniform, flipped; 60 repetitions). The committed
+    test runs 2 repetitions (a 160 s run is too long for CI); its worst are
+    0.674 / 5.76.
+
+    *Deviations from the reference, and why.* (1) IEEE arithmetic only: the
+    non-IEEE branches of `dlasq5` (`:231`, `:341`) are dropped and `ILAENV(10)`
+    is the constant 1. (2) `min`/`max` are the Go builtins and propagate NaN
+    where gfortran's `MIN`/`MAX` may drop it. (3) Dead branches are removed:
+    the zero trace of `dlasq2` (`e == 0` returns first and the data are
+    non-negative), and the "possible underflow" arm of `dlasq3` (DMIN >= 0 >
+    DMIN1), unreachable with NaN-propagating minima. (4) An upstream bug, found
+    by `FuzzLasq2`: the `INFO = 2` restore loop (`dlasq2.f:509-530`) never
+    moves `I1` off the block boundary because `Z(4*I1-5)` is negative there, so
+    it loops forever when `I0 > 1`. Here each previous block is swept in turn.
+    (5) Package variables `Lasq2NbigPer`, `Lasq2Outer`, `lasq2BadSigma` and
+    `lasqSafminScale` let tests reach the `INFO` exits (`INFO = 1` is
+    unreachable from any input) and the SAFMIN guards; they are not API.
+    (6) `Lasq5` with `tau = 0` and `Lasq6` differ by rounding in the last two
+    steps, as in the references; the test asserts agreement within 4 eps.
+
+    *Tests.* Accuracy against the oracle on the families above, specials (NaN,
+    Inf, negative entries reported at their position, zero and tiny data), the
+    three failure exits, every case of `Lasq4`, `Lasq3`..`Lasq6` called
+    directly, `LasrtD` against `sort`, and `FuzzLasq2` with a committed corpus.
+    The coverage gate and `guardmut` apply; `mutsweep` on `lasq.go`:
+    all 19 mutants of `lasq.go` are caught, 18 by an assertion and one
+    (`Lasq3`, `n0 < i0`, the empty block) by a panic, which only a crash of the
+    code after it, not an assertion, detects. Ten of them (the "z > z" early
+    returns of `Lasq4`, which only non-monotone data trips) are held by a pinned
+    count of the calls of `TestLasq4Cases` that return before choosing a shift.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
