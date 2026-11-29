@@ -503,7 +503,7 @@ returns.
     is the next step, a measurement away. This table is against netlib's ports,
     not a claim against OpenBLAS, which this repository has not run.
 
-12. **The symmetric eigensolver (unreleased): `Ssyev`/`Dsyev` and what they
+12. **The symmetric eigensolver (v0.6.0): `Ssyev`/`Dsyev` and what they
     need, ported from reference LAPACK 3.12, bounds stated as tested constants.**
     The root package gains `Ssymv`/`Dsymv`, `Ssyr2`/`Dsyr2`, `Srot`/`Drot`,
     `Sswap`/`Dswap`, `Scopy`/`Dcopy`; `lapack` gains `Syev` over `sytrd` (blocked
