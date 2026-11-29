@@ -66,6 +66,7 @@ jobs:
   guards:
     name: guards killed by mutation
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
