@@ -64,14 +64,21 @@ jobs:
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
   guards:
-    name: guards killed by mutation
+    name: guards killed by mutation (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # One shard took about 5 s per guard, 316 of them: 40 minutes was not
+    # enough in one job. Four shards partition the list (guardmut -shard).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.3
-      - run: cd internal/cmd && go run ./guardmut -root ../..
+      - run: cd internal/cmd && go run ./guardmut -root ../.. -shard ${{ matrix.shard }}/4
 
   # Fuzz smoke: every target for a few seconds, with the committed corpus
   # (testdata/fuzz) replayed first by `go test`.
@@ -189,7 +196,10 @@ jobs:
             export ${{ matrix.require }}=1
           fi
           echo "running ${{ matrix.goarch }} under $q (QEMU_CPU=${QEMU_CPU:-default})"
-          GOARCH=${{ matrix.goarch }} go test -short -exec="$q" ./...
+          # -timeout: go test's 10 minutes per package is shorter than the
+          # lapack package takes under ppc64le emulation (the other lanes end
+          # at 5 to 9 minutes); a hang is still cut at 30.
+          GOARCH=${{ matrix.goarch }} go test -short -timeout 30m -exec="$q" ./...
 
   # 386 runs natively on the amd64 runner (the kernel executes 32-bit x86
   # binaries), not under qemu-i386, whose emulation loses x87/SSE state across
