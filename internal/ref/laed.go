@@ -100,7 +100,7 @@ func Laed5[T Float](i int, d, z, delta []T, rho T) (dlam T) {
 }
 
 // MaxItLaed6 is the iteration limit of Laed6 (MAXIT in dlaed6.f).
-const MaxItLaed6 = 40
+var MaxItLaed6 = 40
 
 // small1 is SMALL1 of dlaed6.f, BASE**INT(LOG(SAFMIN)/LOG(BASE)/3): the
 // exponent of SAFMIN (-126 or -1022) divided by three, truncated.
@@ -306,7 +306,7 @@ func Laed6[T Float](kniter int, orgati bool, rho T, d, z []T, finit T) (tau T, i
 }
 
 // MaxItLaed4 is the iteration limit of Laed4 (MAXIT in dlaed4.f).
-const MaxItLaed4 = 30
+var MaxItLaed4 = 30
 
 // Laed4 is xLAED4 (dlaed4.f): the i-th eigenvalue dlam of the rank-one
 // modification diag(d) + rho*z*z**T of a diagonal matrix with d(1) < ... < d(n),
