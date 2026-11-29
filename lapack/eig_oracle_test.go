@@ -5,6 +5,9 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"sort"
+	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/go-blas/blas/internal/oracle"
 )
@@ -111,7 +114,37 @@ func sturmCount(d, e []*big.Float, x, tiny *big.Float) int {
 
 // sturmEigs returns all the eigenvalues of the symmetric tridiagonal matrix (d,
 // e), ascending, each to within 2^-100 of the largest Gershgorin bound.
+//
+// Memoised on the entries, like jacobiEigs; the results are only read.
 func sturmEigs[T float](d, e []T, n int) []*big.Float {
+	var key strings.Builder
+	key.WriteString(strconv.Itoa(n))
+	for _, v := range d {
+		key.WriteByte(' ')
+		key.WriteString(strconv.FormatUint(math.Float64bits(float64(v)), 16))
+	}
+	key.WriteByte(';')
+	for _, v := range e {
+		key.WriteByte(' ')
+		key.WriteString(strconv.FormatUint(math.Float64bits(float64(v)), 16))
+	}
+	k := key.String()
+	sturmMemo.Lock()
+	defer sturmMemo.Unlock()
+	if r, ok := sturmMemo.m[k]; ok {
+		return r
+	}
+	r := sturmEigsExact(d, e, n)
+	sturmMemo.m[k] = r
+	return r
+}
+
+var sturmMemo = struct {
+	sync.Mutex
+	m map[string][]*big.Float
+}{m: map[string][]*big.Float{}}
+
+func sturmEigsExact[T float](d, e []T, n int) []*big.Float {
 	bd, be := make([]*big.Float, n), make([]*big.Float, max(n-1, 0))
 	r := bf()
 	lo, hi := bf().SetInt64(0), bf().SetInt64(0)
@@ -165,7 +198,35 @@ func sturmEigs[T float](d, e []T, n int) []*big.Float {
 
 // jacobiEigs returns the eigenvalues of the symmetric matrix m, ascending, by
 // cyclic Jacobi sweeps until the off-diagonal part is below 2^-200 of the whole.
+//
+// The result is memoised on the exact entries: every implementation and block
+// configuration is run on the same matrices (the generator is seeded), and the
+// exact arithmetic is most of the time of TestSyev, so it is done once per
+// matrix. The results are only read.
 func jacobiEigs(m bm) []*big.Float {
+	var key strings.Builder
+	key.WriteString(strconv.Itoa(m.r))
+	for _, x := range m.v {
+		key.WriteByte(' ')
+		key.WriteString(x.Text('p', 0))
+	}
+	k := key.String()
+	jacobiMemo.Lock()
+	defer jacobiMemo.Unlock()
+	if r, ok := jacobiMemo.m[k]; ok {
+		return r
+	}
+	r := jacobiEigsExact(m)
+	jacobiMemo.m[k] = r
+	return r
+}
+
+var jacobiMemo = struct {
+	sync.Mutex
+	m map[string][]*big.Float
+}{m: map[string][]*big.Float{}}
+
+func jacobiEigsExact(m bm) []*big.Float {
 	n := m.r
 	a := newBM(n, n)
 	for i := range a.v {

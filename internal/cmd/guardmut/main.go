@@ -42,6 +42,7 @@ type guard struct {
 func main() {
 	root := flag.String("root", ".", "the repository root")
 	only := flag.String("only", "", "mutate only the guards of files whose path contains one of these comma-separated strings (default: all)")
+	shard := flag.String("shard", "", "mutate only the guards at positions i, i+n, i+2n... of the list (after -only), from \"i/n\"; n shards together are the whole list")
 	flag.StringVar(&testPkgs, "pkgs", "./...", "the packages to run the tests of, for each mutant")
 	flag.StringVar(&testRun, "run", "", "run only the tests matching this regexp (go test -run), for each mutant; default: all but the fuzz targets")
 	flag.StringVar(&testFast, "fast", defaultFast, "phase one, for each mutant: run only the tests matching this regexp, and accept \"killed\" if they fail by an assertion; otherwise fall back to the full run. Empty disables the phase")
@@ -54,6 +55,10 @@ func main() {
 	}
 	if *only != "" {
 		guards = filter(guards, strings.Split(*only, ","))
+	}
+	if guards, err = shardOf(guards, *shard); err != nil {
+		fmt.Fprintln(os.Stderr, "guardmut:", err)
+		os.Exit(2)
 	}
 	if len(guards) == 0 {
 		fmt.Fprintln(os.Stderr, "guardmut: no guard found")
@@ -103,6 +108,26 @@ func filter(gs []guard, subs []string) []guard {
 		}
 	}
 	return out
+}
+
+// shardOf keeps the guards whose position in gs is congruent to i modulo n, from
+// a spec "i/n" with 0 <= i < n (the empty spec keeps all): the shards partition
+// the guards, so n CI jobs together cover exactly what one job does.
+func shardOf(gs []guard, spec string) ([]guard, error) {
+	if spec == "" {
+		return gs, nil
+	}
+	var i, n int
+	if _, err := fmt.Sscanf(spec, "%d/%d", &i, &n); err != nil || n < 1 || i < 0 || i >= n {
+		return nil, fmt.Errorf("-shard %q: want i/n with 0 <= i < n", spec)
+	}
+	var out []guard
+	for k, g := range gs {
+		if k%n == i {
+			out = append(out, g)
+		}
+	}
+	return out, nil
 }
 
 // find lists the guard lines of the non-test sources of the root module.
