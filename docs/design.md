@@ -742,6 +742,80 @@ returns.
     (float64) and 1.85 (float32). The shift by `pertol` of `Stein` is ported but
     no assertion distinguishes it (see the comment in `stein.go`).
 
+15. **dqds for `Syevr` (S2b, part 2): `Lasq2`..`Lasq6` and `LasrtD`
+    (`internal/ref/lasq.go`, `eigaux.go`).** Ports of `dlasq2`..`dlasq6` (the
+    dqds eigenvalue algorithm on a qd array, LAPACK 3.12.0) and of `dlasrt`
+    with `ID = 'D'`, generic over float32/float64. This follows #17's decision
+    14 (the fallback of `Syevr`); nothing here is reachable from the public API
+    yet. `Lasrt` is now `lasrt(false, ...)`, `LasrtD` is `lasrt(true, ...)`.
+
+    *Constants.* The relative error of every eigenvalue,
+    `|lambda_computed - lambda| <= K * n * ulp * lambda`, against a
+    `math/big` oracle (Sturm count by bisection on the tridiagonal, 256 bits),
+    with a K per precision (a zero eigenvalue is checked with the absolute bound
+    `K * n * ulp * lambda_max`, not skipped); and, for the array that `INFO = 2`
+    leaves, the normwise bound `max_i |mu_i - lambda_i| / (lambda_max * n * ulp)
+    <= 8`.
+
+    | routine | statement | constant | worst measured f64 / f32 | margin |
+    |---|---|---|---|---|
+    | `Lasq2` | each eigenvalue, relative | `lasqK64 = 16`, `lasqK32 = 32` | 4.37 / 7.28 | 3.7x / 4.4x |
+    | `Lasq2`, `INFO = 2` | spectrum of the restored qd array, normwise | 8 | 0.52 / 1.04 | 15x / 7.7x |
+
+    The worst ratios are over 39600 eigenvalues per precision (12 matrix
+    families: random, graded, growing grades, clusters, split, tiny, flat, the
+    Laplacian, Wilkinson, log-uniform, flipped, and three blocks of different
+    scales; float32 graded over 15 decades; 60 repetitions). The committed
+    test runs 2 repetitions (a 60 s run is too long for CI); its worst are
+    1.07 / 5.76. A K common to both precisions (32) let a mutation of the
+    deflation test of `Lasq3` (`tol2` for `tol`) pass in float64, whose errors are
+    far below float32's; with 16 it is held, together with the pinned counts below.
+
+    *Deviations from the reference, and why.* (1) IEEE arithmetic only: the
+    non-IEEE branches of `dlasq5` (`:231`, `:341`) are dropped and `ILAENV(10)`
+    is the constant 1. (2) `min`/`max` are the Go builtins and propagate NaN
+    where gfortran's `MIN`/`MAX` may drop it. (3) Dead branches are removed:
+    the zero trace of `dlasq2` (`e == 0` returns first and the data are
+    non-negative), and the "possible underflow" arm of `dlasq3` (DMIN >= 0 >
+    DMIN1), unreachable with NaN-propagating minima. (4) Three upstream faults of
+    the `INFO = 2` restore (`dlasq2.f:509-530`), the first found by `FuzzLasq2`,
+    all held by `TestLasq2RestoreSpectrum` (the spectrum of the restored array
+    against the 256-bit oracle, over every kind, several `NBIG` caps and a stuck
+    `Lasq3`; reverting any one fix fails it by a ratio of 8e4 or more):
+    (a) the scan never moves `I1` off the block boundary because `Z(4*I1-5)` is
+    negative there, so it loops forever when `I0 > 1`; here the scan runs while
+    `Z(4*I1-5) > 0` (a boundary marker is `-sigma`, which is `-0` when sigma = 0,
+    and `>= 0` ran across it and merged two blocks); (b) when the loop ended on
+    `I0 > N0` the data were already final, and the restore added `SIGMA` to them
+    a second time; here that exit skips the restore; (c) the loop toggles `PP`
+    after every step (a flipped array, `PP = 2`, turns into 0 and then toggles),
+    so the live data can be the second half of each block even when `NBIG` is
+    even; the restore reads the half that is live and copies it back. (5) Package
+    variables `Lasq2NbigPer`, `Lasq2Outer`, `lasq2BadSigma`, `lasqSafminScale` and
+    `lasq3MaxTry` let tests reach the `INFO` exits (`INFO = 1` is unreachable from
+    any input) and the SAFMIN guards; they are not API, and tests restore them
+    with `t.Cleanup`. (5b) `Lasq3` retries `Lasq5` at most 20 times (upstream:
+    without bound, it loops while `DMIN < 0` and the shift is retried); a stuck step sets `LasqState.Stuck` and `Lasq2` returns `INFO = 2`
+    with the restored array. `NBIG` is computed in 64 bits and clamped, so that
+    it cannot wrap where `int` is 32 bits.
+    (6) `Lasq5` with `tau = 0` and `Lasq6` differ by rounding in the last two
+    steps, as in the references; the test asserts agreement within 4 eps.
+
+    *Tests.* Accuracy against the oracle on the families above, specials (NaN,
+    Inf, negative entries reported at their position, zero and tiny data), the
+    three failure exits, every case of `Lasq4`, `Lasq3`..`Lasq6` called
+    directly, `LasrtD` against `sort`, and `FuzzLasq2` with a committed corpus.
+    The coverage gate and `guardmut` apply; `mutsweep` on `lasq.go`:
+    all 20 mutants of `lasq.go` are caught (none survives), 17 by an assertion
+    and three (`Lasq3`, `n0 < i0`, the empty block; the `n0-i0-1 <= 0` returns
+    of `Lasq5` and `Lasq6`) by a panic, which the plain output reads as a crash
+    of the code after the guard, although `TestLasqSmallBlocks` recovers it and
+    asserts. Also pinned: the sums of iterations and divisions of
+    `TestLasq2Counts`, which hold the shift formulas, the `G` of case 6 and the
+    `PP = 2` flip, to which the eigenvalues are insensitive. Ten of them (the "z > z" early
+    returns of `Lasq4`, which only non-monotone data trips) are held by a pinned
+    count of the calls of `TestLasq4Cases` that return before choosing a shift.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
