@@ -24,8 +24,9 @@ import "math"
 //     DLASQ3 tests DISNAN(DMIN) (dlasq3.f:378), which only a NaN-propagating MIN
 //     in DLASQ5 and DLASQ6 can make true, so this is the intended reading of the
 //     reference; the compiled Fortran (gfortran) drops the NaN. Every loop of
-//     this file is bounded, so non-finite input terminates either way (INFO 2 or
-//     3, or a NaN in the result).
+//     this file is bounded (the retry loop of DLASQ3, which the reference leaves
+//     unbounded, gives up after lasq3MaxTry retries: LasqState.Stuck), so
+//     non-finite input terminates either way (INFO 2 or 3, or a NaN in the result).
 //   - Negative zero is kept where the reference writes -ZERO (negZero).
 //   - DLASQ2 does not store the dead values of its first sweeps (EMIN, QMAX and
 //     ZMAX before the first iteration are overwritten before they are read).
@@ -58,7 +59,17 @@ type LasqState[T Float] struct {
 	Nfail, Iter, Ndiv, Ttype   int
 	Dmin1, Dmin2, Dn, Dn1, Dn2 T
 	G, Tau                     T
+	// Stuck is set by Lasq3 when the dqds step still failed after lasq3MaxTry
+	// retries (the reference loops until it succeeds): the block is unchanged,
+	// Lasq2 restores it as for INFO = 2. Not in the reference.
+	Stuck bool
 }
+
+// lasq3MaxTry is the number of retries of a failed dqds step Lasq3 makes before
+// it sets Stuck. A step fails at most about four times (the shift type falls
+// below -22, then the shift is 0), so this is never reached on any input but a
+// broken Lasq5; a variable only so that tests can reach it. Not API.
+var lasq3MaxTry = 20
 
 // Lasq2 is xLASQ2 (dlasq2.f): all the eigenvalues of a symmetric positive
 // definite tridiagonal matrix given by its qd array. z holds 4n elements, the
@@ -300,8 +311,9 @@ func Lasq2[T Float](n int, z []T) (info int) {
 		// array was flipped, in which case the deflation tests on entry to DLASQ3
 		// are not performed.
 		v.PP = pp
-		nbig := Lasq2NbigPer * (n0 - i0 + 1)
-		done := false
+		// NBIG in int64 and clamped, so that it cannot wrap where int is 32 bits.
+		nbig := int(min(int64(Lasq2NbigPer)*int64(n0-i0+1), math.MaxInt32))
+		done, stuck := false, false
 		for iwhilb := 1; iwhilb <= nbig; iwhilb++ {
 			if i0 > n0 {
 				done = true
@@ -310,6 +322,12 @@ func Lasq2[T Float](n int, z []T) (info int) {
 
 			// While the submatrix is unfinished take a good dqds step.
 			n0 = Lasq3(i0, n0, z, v)
+			if v.Stuck {
+				// Lasq3 gave up on its retries: v.PP is still the half that holds the
+				// block, which is restored as for INFO = 2.
+				stuck = true
+				break
+			}
 			v.PP = 1 - v.PP
 
 			// When EMIN is very small check for splits.
@@ -338,16 +356,30 @@ func Lasq2[T Float](n int, z []T) (info int) {
 				}
 			}
 		}
-		if done {
+		// The last allowed step may have deflated the whole block, whose
+		// eigenvalues then already hold their shift (Lasq3 adds SIGMA when it
+		// deflates): the reference adds SIGMA to them again (dlasq2.f:513).
+		if done || (!stuck && i0 > n0) {
 			continue
 		}
 
 		// Maximum number of iterations exceeded: restore the shift SIGMA and place
 		// the new d's and e's in a qd array. This might need to be done for several
-		// blocks. Deviation (decision 15): the reference repeats the sweep over
+		// blocks. Deviations (decision 15): (1) the reference repeats the sweep over
 		// I0:N0 and never moves I1 off the boundary it starts on, so it loops
 		// forever when I0 > 1 (found by FuzzLasq2); here each block is swept in
-		// turn, I1:N1 being the previous block.
+		// turn, I1:N1 being the previous block. (2) The block I0:N0 lives in the
+		// half of Z selected by PP (q at 4k-2, e at 4k when PP = 1), which the
+		// reference's sweep does not read; it is copied to the PP = 0 half first.
+		// The blocks before it were never touched and are in the PP = 0 half.
+		if v.PP == 1 {
+			for k := i0; k <= n0; k++ {
+				z[4*k-3-1] = z[4*k-2-1]
+				if k < n0 {
+					z[4*k-1-1] = z[4*k-1]
+				}
+			}
+		}
 		i1, n1 := i0, n0
 		for {
 			tempq := z[4*i1-3-1]
@@ -365,7 +397,9 @@ func Lasq2[T Float](n int, z []T) (info int) {
 			}
 			n1 = i1 - 1
 			i1 = n1
-			for i1 >= 2 && z[4*i1-5-1] >= 0 {
+			// A block boundary holds -SIGMA, which is -0 when SIGMA = 0: the test is
+			// the one of the search for I0 (E <= 0 ends the block).
+			for i1 >= 2 && z[4*i1-5-1] > 0 {
 				i1--
 			}
 			v.Sigma = -z[4*n1-1-1]
@@ -476,7 +510,11 @@ func Lasq3[T Float](i0, n0 int, z []T, v *LasqState[T]) int {
 
 	// Call dqds until DMIN > 0.
 	underflow := false
-	for {
+	for try := 0; ; try++ {
+		if try > lasq3MaxTry {
+			v.Stuck = true
+			return n0
+		}
 		Lasq5(i0, n0, z, pp, eps, v)
 		v.Ndiv += n0 - i0 + 2
 		v.Iter++

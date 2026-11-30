@@ -18,12 +18,26 @@ import (
 //
 // with lambda the exact eigenvalues and ulp = epsPrec. The reference says
 // 4*n*eps (dlarre.f:835); the worst ratio measured (TestLasq2Accuracy logs it) is
-// in docs/design.md, decision 15, and the constant is at least four times it.
-const lasqK = 32
+// in docs/design.md, decision 15; the constant is per precision (below).
+func lasqKFor[T Float]() float64 {
+	if lqIsF32[T]() {
+		return lasqK32
+	}
+	return lasqK64
+}
+
+// The constants per precision (decision 15): a K common to both let a mutation of
+// the deflation test of Lasq3 (tol2 for tol) pass in float64, whose errors are far
+// below float32's.
+const (
+	lasqK64 = 16
+	lasqK32 = 32
+)
 
 // lasqReps is the number of arrays per family and order in TestLasq2Accuracy: 2
 // keeps the test short; the calibration of lasqK (decision 15) ran it with 60,
-// 36300 eigenvalues per precision: worst 4.37 (float64) and 7.28 (float32).
+// 39600 eigenvalues per precision, "abc" and the 15-decade float32 grading
+// included: worst 4.37 (float64) and 7.28 (float32).
 const lasqReps = 2
 
 func lqBig(x float64) *big.Float { return new(big.Float).SetPrec(oracle.Prec).SetFloat64(x) }
@@ -105,18 +119,20 @@ func lqIsF32[T Float]() bool { return epsPrec[T]() > 1e-10 }
 // eigenvalues are known to be well separated) and "wilk" (q_k = |k - n/2| + 1).
 func lqMatrix[T Float](kind string, n int, rng *rand.Rand) []T {
 	z := make([]T, 4*n)
-	scale := 1.0
+	// The grading spans 6 decades in float64 and 15 in float32 (q*g and e*g*g
+	// then reach 1e-30, above the float32 underflow threshold of 1e-38).
+	decades := 6.0
 	if lqIsF32[T]() {
-		scale = 1e-2
+		decades = 15
 	}
 	for k := 0; k < n; k++ {
 		q, e := 0.1+rng.Float64(), 0.1+rng.Float64()
 		switch kind {
 		case "graded":
-			g := math.Pow(10, -float64(k)*6/float64(n+1)*scale*10)
+			g := math.Pow(10, -float64(k)*decades/float64(n+1))
 			q, e = q*g, e*g*g
 		case "grgrow":
-			g := math.Pow(10, -float64(n-1-k)*6/float64(n+1)*scale*10)
+			g := math.Pow(10, -float64(n-1-k)*decades/float64(n+1))
 			q, e = q*g, e*g*g
 		case "cluster":
 			q, e = 1+1e-3*rng.Float64(), 1e-3*rng.Float64()
@@ -134,6 +150,16 @@ func lqMatrix[T Float](kind string, n int, rng *rand.Rand) []T {
 			q, e = 2, 1
 		case "wilk":
 			q, e = math.Abs(float64(k)-float64(n)/2)+1, 1
+		case "abc": // three blocks of very different scales, split by e = 0 (A | B | C)
+			switch {
+			case k < n/3:
+				q *= 1e5
+			case k < 2*(n/3):
+				q *= 3e4
+			}
+			if k == n/3-1 {
+				e = 0
+			}
 		case "flip": // dee dips early, q_n is large: Lasq2 flips the array (PP = 2)
 			q, e = 1, 1e-3
 			if k == 0 {
@@ -155,7 +181,7 @@ func lqMatrix[T Float](kind string, n int, rng *rand.Rand) []T {
 	return z
 }
 
-var lqKinds = []string{"random", "graded", "grgrow", "cluster", "split", "tiny", "flat", "lap", "wilk", "logu", "flip"}
+var lqKinds = []string{"random", "graded", "grgrow", "cluster", "split", "tiny", "flat", "lap", "wilk", "logu", "flip", "abc"}
 
 func lqRatio(w float64, l *big.Float, n int, ulp float64) float64 {
 	d := new(big.Float).SetPrec(oracle.Prec).Sub(lqBig(w), l)
@@ -172,6 +198,7 @@ func TestLasq2Accuracy(t *testing.T) {
 
 func lasq2Accuracy[T Float](t *testing.T) {
 	ulp := float64(epsPrec[T]())
+	k := lasqKFor[T]()
 	rng := rand.New(rand.NewPCG(11, 22))
 	worst, count := 0.0, 0
 	sizes := []int{3, 4, 6, 9, 13, 20}
@@ -197,9 +224,15 @@ func lasq2Accuracy[T Float](t *testing.T) {
 				}) {
 					t.Fatalf("%s n=%d: not decreasing: %v", kind, n, z[:n])
 				}
+				lmax, _ := lam[n-1].Float64()
 				for i := 0; i < n; i++ {
 					l := lam[n-1-i]
 					if l.Sign() == 0 {
+						// A zero eigenvalue has no relative error: the bound is
+						// absolute, against the largest eigenvalue.
+						if !(math.Abs(float64(z[i])) <= k*float64(n)*ulp*lmax) {
+							t.Fatalf("%s n=%d: zero eigenvalue %d: w = %g", kind, n, i, z[i])
+						}
 						continue
 					}
 					r := lqRatio(float64(z[i]), l, n, ulp)
@@ -207,14 +240,14 @@ func lasq2Accuracy[T Float](t *testing.T) {
 						worst = r
 					}
 					count++
-					if !(r <= lasqK) {
-						t.Fatalf("%s n=%d: eigenvalue %d: w = %g, exact %s, ratio %.3g > %d", kind, n, i, z[i], l.Text('g', 20), r, lasqK)
+					if !(r <= k) {
+						t.Fatalf("%s n=%d: eigenvalue %d: w = %g, exact %s, ratio %.3g > %g", kind, n, i, z[i], l.Text('g', 20), r, k)
 					}
 				}
 			}
 		}
 	}
-	t.Logf("worst relative error/(n*ulp) %.3g over %d eigenvalues, lasqK = %d", worst, count, lasqK)
+	t.Logf("worst relative error/(n*ulp) %.3g over %d eigenvalues, K = %g", worst, count, k)
 }
 
 // TestLasq2Special: n = 0, 1, 2, a diagonal array, a zero one, negative data, and
@@ -268,7 +301,7 @@ func lasq2Special[T Float](t *testing.T) {
 			t.Fatalf("n=2: %d", got)
 		}
 		for i := 0; i < 2; i++ {
-			if r := lqRatio(float64(w[i]), lam[1-i], 2, ulp); !(r <= lasqK) {
+			if r := lqRatio(float64(w[i]), lam[1-i], 2, ulp); !(r <= lasqKFor[T]()) {
 				t.Fatalf("n=2 rep %d: eigenvalue %d: %g vs %s", rep, i, w[i], lam[1-i].Text('g', 20))
 			}
 		}
@@ -332,8 +365,8 @@ func lasq2Tiny[T Float](t *testing.T) {
 	const n = 5
 	// With SAFMIN near 1 the guards that protect the quotients are taken on
 	// ordinary data: the third arm of Li's test, and the guarded arms of Lasq6.
+	lqSaveHooks(t)
 	lasqSafminScale = 1 / float64(SafeMin[T]())
-	defer func() { lasqSafminScale = 1 }()
 	rng := rand.New(rand.NewPCG(17, 18))
 	for rep := 0; rep < 100; rep++ {
 		z := lqMatrix[T](lqKinds[rep%len(lqKinds)], 6+rep%7, rng)
@@ -373,6 +406,7 @@ func TestLasq2Caps(t *testing.T) {
 func lasq2Caps[T Float](t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	mk := func() []T { return lqMatrix[T]("random", 12, rng) }
+	lqSaveHooks(t)
 
 	lasq2BadSigma = true
 	if got := Lasq2(12, mk()); got != 1 {
@@ -381,7 +415,6 @@ func lasq2Caps[T Float](t *testing.T) {
 	lasq2BadSigma = false
 
 	Lasq2NbigPer = 0
-	defer func() { Lasq2NbigPer = 100 }()
 	z := mk()
 	if got := Lasq2(12, z); got != 2 {
 		t.Fatalf("nbig: %d", got)
@@ -409,10 +442,122 @@ func lasq2Caps[T Float](t *testing.T) {
 	Lasq2NbigPer = 100
 
 	Lasq2Outer = 1
-	defer func() { Lasq2Outer = 0 }()
 	if got := Lasq2(12, mk()); got != 3 {
 		t.Fatalf("outer: %d", got)
 	}
+}
+
+// TestLasq2Counts pins the iteration count and the division count (the statistics
+// Lasq2 stores after the eigenvalues) summed over a fixed sweep. The eigenvalues
+// are insensitive to the choice of shift (a different shift converges to the same
+// values, 1-2 iterations later), so the accuracy tests cannot see a mutated shift
+// formula, the G of case 6, or a disabled PP = 2 flip; the counts do.
+func TestLasq2Counts(t *testing.T) {
+	t.Run("float64", func(t *testing.T) { lasq2Counts[float64](t, lqCounts64) })
+	t.Run("float32", func(t *testing.T) { lasq2Counts[float32](t, lqCounts32) })
+}
+
+// The pinned sums {iterations, divisions}.
+var (
+	lqCounts64 = [2]int{7399, 74832}
+	lqCounts32 = [2]int{5202, 50415}
+)
+
+func lasq2Counts[T Float](t *testing.T, want [2]int) {
+	rng := rand.New(rand.NewPCG(31, 32))
+	var got [2]int
+	for _, kind := range lqKinds {
+		for _, n := range []int{5, 9, 14, 21} {
+			for rep := 0; rep < 3; rep++ {
+				z := lqMatrix[T](kind, n, rng)
+				if info := Lasq2(n, z); info != 0 {
+					t.Fatalf("%s n=%d: info %d", kind, n, info)
+				}
+				got[0] += int(z[2*n+2])
+				got[1] += int(math.Round(float64(z[2*n+3]) * float64(n) * float64(n)))
+			}
+		}
+	}
+	if got != want {
+		t.Fatalf("sums of {iterations, divisions} = %v, pinned %v", got, want)
+	}
+}
+
+// lqSaveHooks restores every test hook of Lasq2 when the test ends, however it ends.
+func lqSaveHooks(t *testing.T) {
+	per, outer, bad, scale, try := Lasq2NbigPer, Lasq2Outer, lasq2BadSigma, lasqSafminScale, lasq3MaxTry
+	t.Cleanup(func() {
+		Lasq2NbigPer, Lasq2Outer, lasq2BadSigma, lasqSafminScale, lasq3MaxTry = per, outer, bad, scale, try
+	})
+}
+
+// TestLasq2RestoreSpectrum: after INFO = 2 (a cap of the outer loop) or a stuck
+// Lasq3, the array holds a qd array (z(2k-1) = q_k, z(2k) = e_k, the negative split
+// markers standing for e = 0) with the eigenvalues of the input. The oracle is the
+// 256-bit Sturm bisection on the input and on the output, normwise: the restore adds
+// back the shift of each block, and three faults of the reference's loop broke that:
+// the endless scan, sigma added to a final value (i0 > n0), and a block left in the
+// live half of the ping-pong array.
+func TestLasq2RestoreSpectrum(t *testing.T) {
+	t.Run("float64", func(t *testing.T) { lasq2RestoreSpectrum[float64](t) })
+	t.Run("float32", func(t *testing.T) { lasq2RestoreSpectrum[float32](t) })
+}
+
+// lqRestoreBound is the bound on max_i |mu_i - lambda_i| / (lambda_max * n * ulp) of
+// the restored array: a restored array loses nothing but rounding of the shifts.
+// The faults above gave 1e3 to 1e10; the worst measured on a correct restore is in
+// decision 15.
+const lqRestoreBound = 8
+
+func lasq2RestoreSpectrum[T Float](t *testing.T) {
+	lqSaveHooks(t)
+	ulp := float64(epsPrec[T]())
+	rng := rand.New(rand.NewPCG(91, 92))
+	kinds := []string{"split", "random", "graded", "logu", "cluster", "wilk", "abc"}
+	cases, stuck, worst := 0, 0, 0.0
+	for _, kind := range kinds {
+		for _, n := range []int{8, 11, 16} {
+			for _, per := range []int{1, 2, 3, 4, 6, 10} {
+				for _, try := range []int{20, 0, -1} {
+					for rep := 0; rep < 2; rep++ {
+						z := lqMatrix[T](kind, n, rng)
+						lam := lqEigs(z, n)
+						Lasq2NbigPer, lasq3MaxTry = per, try
+						info := Lasq2(n, z)
+						Lasq2NbigPer, lasq3MaxTry = 100, 20
+						if info != 2 {
+							continue
+						}
+						cases++
+						if try < 20 {
+							stuck++
+						}
+						w := make([]T, 4*n)
+						for k := 0; k < 2*n; k++ {
+							w[k] = max(z[k], 0)
+						}
+						w[2*n-1] = 0
+						mu := lqEigs(w, n)
+						for i := range lam {
+							d := new(big.Float).SetPrec(oracle.Prec).Sub(mu[i], lam[i])
+							d.Abs(d)
+							d.Quo(d, lam[n-1])
+							v, _ := d.Float64()
+							r := v / (float64(n) * ulp)
+							worst = max(worst, r)
+							if !(r <= lqRestoreBound) {
+								t.Fatalf("%s n=%d per=%d try=%d: eigenvalue %d: restored %s, exact %s, ratio %.3g\n z %v", kind, n, per, try, i, mu[i].Text('g', 12), lam[i].Text('g', 12), r, z[:2*n])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if cases < 300 || stuck < 200 {
+		t.Fatalf("only %d INFO = 2 cases (%d from a stuck Lasq3): the test is vacuous", cases, stuck)
+	}
+	t.Logf("%d INFO = 2 cases (%d stuck), worst normwise ratio %.3g", cases, stuck, worst)
 }
 
 func TestLasrtD(t *testing.T) {
@@ -707,7 +852,7 @@ func lasqSmallBlocks[T Float](t *testing.T) {
 			z, want := mk(), mk()
 			v := &LasqState[T]{Dmin: 5, Dn: 6, Tau: 0.5, Sigma: 0.25}
 			w := *v
-			f(z, v)
+			lqNoPanic(t, name, func() { f(z, v) })
 			if *v != w {
 				t.Fatalf("%s %v: state changed: %+v", name, c, *v)
 			}
@@ -719,10 +864,24 @@ func lasqSmallBlocks[T Float](t *testing.T) {
 		}
 	}
 	v := &LasqState[T]{Dmin: 5, Dn: 6}
-	if got := Lasq3(3, 2, mk(), v); got != 2 {
+	got := -1
+	lqNoPanic(t, "Lasq3", func() { got = Lasq3(3, 2, mk(), v) })
+	if got != 2 {
 		t.Fatalf("Lasq3 empty block: %d", got)
 	}
 	if got := Lasq3(2, 2, mk(), &LasqState[T]{Dmin: 5, Dn: 6}); got != 1 {
 		t.Fatalf("Lasq3 one eigenvalue: %d", got)
 	}
+}
+
+// lqNoPanic runs f and turns a crash into a test failure by assertion: a guard
+// that stops a crash is held by the test, not by luck.
+func lqNoPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("%s: panic on a block too small to work on: %v", name, r)
+		}
+	}()
+	f()
 }
