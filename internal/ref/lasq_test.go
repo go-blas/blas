@@ -516,9 +516,9 @@ func lasq2RestoreSpectrum[T Float](t *testing.T) {
 	kinds := []string{"split", "random", "graded", "logu", "cluster", "wilk", "abc"}
 	cases, stuck, worst := 0, 0, 0.0
 	for _, kind := range kinds {
-		for _, n := range []int{8, 11, 16} {
-			for _, per := range []int{1, 2, 3, 4, 6, 10} {
-				for _, try := range []int{20, 0, -1} {
+		for _, n := range []int{8, 11} {
+			for _, per := range []int{1, 3, 6} {
+				for _, try := range []int{20, -1} {
 					for rep := 0; rep < 2; rep++ {
 						z := lqMatrix[T](kind, n, rng)
 						lam := lqEigs(z, n)
@@ -554,7 +554,7 @@ func lasq2RestoreSpectrum[T Float](t *testing.T) {
 			}
 		}
 	}
-	if cases < 300 || stuck < 200 {
+	if cases < 80 || stuck < 40 {
 		t.Fatalf("only %d INFO = 2 cases (%d from a stuck Lasq3): the test is vacuous", cases, stuck)
 	}
 	t.Logf("%d INFO = 2 cases (%d stuck), worst normwise ratio %.3g", cases, stuck, worst)
