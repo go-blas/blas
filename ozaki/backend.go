@@ -1,0 +1,99 @@
+package ozaki
+
+// Backend is an exact small-integer GEMM: the one step of the scheme that a
+// matrix engine runs.
+//
+// MatMul computes, for 0 <= i < m and 0 <= j < n,
+//
+//	c[i*ldc+j] = sum over 0 <= h < k of a[i*lda+h] * bt[j*ldb+h]
+//
+// (A is m x k row-major, and bt holds B transposed, n x k row-major, so that
+// both operands are read along contiguous rows). The result must be EXACT.
+// The scheme guarantees that every |a| and |bt| entry lies in the signed
+// range of InputBits bits, and that k * rho_a * rho_b <= Lambda() for the
+// residue radii rho of the call, so a backend whose accumulator holds
+// integers up to Lambda() without rounding is exact. A backend must not
+// retain the slices after returning.
+type Backend interface {
+	// Name identifies the backend in errors and benchmarks.
+	Name() string
+	// Lambda is the largest absolute value the accumulator holds exactly,
+	// at most 2^31-1 (results are int32): 2^31-1 for an int32 accumulator,
+	// 2^24 for a float32 one.
+	Lambda() int64
+	// InputBits is 8 (operands in [-128, 127]) or 16 (in [-32768, 32767]).
+	InputBits() int
+	// MatMul is the product above.
+	MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int)
+}
+
+// CPU is the pure-Go backend with int32 accumulation (Lambda = 2^31-1) on
+// 8-bit residues. It is the reference: simple loops, no tricks.
+type CPU struct{}
+
+// Name implements Backend.
+func (CPU) Name() string { return "cpu-int32" }
+
+// Lambda implements Backend.
+func (CPU) Lambda() int64 { return 1<<31 - 1 }
+
+// InputBits implements Backend.
+func (CPU) InputBits() int { return 8 }
+
+// MatMul implements Backend.
+func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+	for i := 0; i < m; i++ {
+		ar := a[i*lda : i*lda+k]
+		for j := 0; j < n; j++ {
+			br := bt[j*ldb : j*ldb+k]
+			var s int32
+			for h, x := range ar {
+				s += int32(x) * int32(br[h])
+			}
+			c[i*ldc+j] = s
+		}
+	}
+}
+
+// CPU16 is CPU for 16-bit residues (Lambda = 2^31-1, InputBits = 16): it
+// exercises the wider-input path of the scheme (larger moduli, fewer of them,
+// much shorter chunks of K).
+type CPU16 struct{ CPU }
+
+// Name implements Backend.
+func (CPU16) Name() string { return "cpu-int32-16bit" }
+
+// InputBits implements Backend.
+func (CPU16) InputBits() int { return 16 }
+
+// CPUFP32 is a pure-Go model of a float32-accumulator matrix unit (the
+// simdgroup matrices of a GPU, say): operands of 8 bits, products accumulated
+// in float32. It is exact only while every partial sum stays within 2^24
+// (Lambda = 2^24), which is what makes the scheme cut K into chunks of at most
+// 1024 terms. It exists to test that cut: a K longer than a chunk, run as one
+// piece, comes out wrong.
+type CPUFP32 struct{}
+
+// Name implements Backend.
+func (CPUFP32) Name() string { return "cpu-fp32acc" }
+
+// Lambda implements Backend.
+func (CPUFP32) Lambda() int64 { return 1 << 24 }
+
+// InputBits implements Backend.
+func (CPUFP32) InputBits() int { return 8 }
+
+// MatMul implements Backend.
+func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+	for i := 0; i < m; i++ {
+		ar := a[i*lda : i*lda+k]
+		for j := 0; j < n; j++ {
+			br := bt[j*ldb : j*ldb+k]
+			var s float32
+			for h, x := range ar {
+				s += float32(x) * float32(br[h])
+			}
+			c[i*ldc+j] = int32(s)
+		}
+	}
+}
