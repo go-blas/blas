@@ -276,7 +276,8 @@ func (f fakeBackend) Lambda() int64 {
 	return f.lam
 }
 func (f fakeBackend) InputBits() int { return f.bits }
-func (fakeBackend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+func (fakeBackend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
+	return nil
 }
 
 func TestArgumentErrors(t *testing.T) {
@@ -425,7 +426,9 @@ func TestBackendsMatMulAgree(t *testing.T) {
 		if be.Name() == "" {
 			t.Fatal("unnamed backend")
 		}
-		be.MatMul(2, 2, 3, a, 3, bt, 3, c, 2)
+		if err := be.MatMul(2, 2, 3, a, 3, bt, 3, c, 2); err != nil {
+			t.Fatalf("%s: %v", be.Name(), err)
+		}
 		for i := range want {
 			if c[i] != want[i] {
 				t.Fatalf("%s: %v want %v", be.Name(), c, want)
@@ -434,7 +437,9 @@ func TestBackendsMatMulAgree(t *testing.T) {
 	}
 	// a short chunk of a longer row: leading dimension larger than k.
 	c := make([]int32, 1)
-	CPU{}.MatMul(1, 1, 2, a[1:], 3, bt[1:], 3, c, 1)
+	if err := (CPU{}).MatMul(1, 1, 2, a[1:], 3, bt[1:], 3, c, 1); err != nil {
+		t.Fatal(err)
+	}
 	if c[0] != -2*8+3*9 {
 		t.Fatalf("strided chunk: %v", c)
 	}

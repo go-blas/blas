@@ -23,8 +23,10 @@ type Backend interface {
 	Lambda() int64
 	// InputBits is 8 (operands in [-128, 127]) or 16 (in [-32768, 32767]).
 	InputBits() int
-	// MatMul is the product above.
-	MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int)
+	// MatMul is the product above. A backend that can fail (a device, a
+	// driver) returns the error; Gemm stops, leaves C untouched and returns
+	// it wrapped in ErrBackend.
+	MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error
 }
 
 // CPU is the pure-Go backend with int32 accumulation (Lambda = 2^31-1) on
@@ -41,7 +43,7 @@ func (CPU) Lambda() int64 { return 1<<31 - 1 }
 func (CPU) InputBits() int { return 8 }
 
 // MatMul implements Backend.
-func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
 	for i := 0; i < m; i++ {
 		ar := a[i*lda : i*lda+k]
 		for j := 0; j < n; j++ {
@@ -53,6 +55,7 @@ func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int3
 			c[i*ldc+j] = s
 		}
 	}
+	return nil
 }
 
 // CPU16 is CPU for 16-bit residues (Lambda = 2^31-1, InputBits = 16): it
@@ -84,7 +87,7 @@ func (CPUFP32) Lambda() int64 { return 1 << 24 }
 func (CPUFP32) InputBits() int { return 8 }
 
 // MatMul implements Backend.
-func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
 	for i := 0; i < m; i++ {
 		ar := a[i*lda : i*lda+k]
 		for j := 0; j < n; j++ {
@@ -96,4 +99,5 @@ func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []
 			c[i*ldc+j] = int32(s)
 		}
 	}
+	return nil
 }

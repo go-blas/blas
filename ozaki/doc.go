@@ -15,8 +15,9 @@
 //
 //  1. Scaling. One power of two 2^mu_i per row of A and one 2^nu_j per column
 //     of B, from the Euclidean norms (the Cauchy-Schwarz variant of the paper,
-//     "OS II-fast"): mu_i is the largest integer with ||2^mu_i a_i||_2 < 2^h,
-//     and likewise nu_j, where 2^(2h) <= (M-1)/2 and M is the product of the
+//     "OS II-fast"): mu_i is an integer with ||2^mu_i a_i||_2 < 2^h
+//     that is at most one unit below the largest one (it is chosen from an
+//     upper bound of the norm, rounded up to a power of two), and likewise nu_j, where 2^(2h) <= (M-1)/2 and M is the product of the
 //     moduli. Scaling by a power of two is exact.
 //  2. Truncation. A' = trunc(diag(2^mu) A) and B' = trunc(B diag(2^nu)) are
 //     integer matrices. This is the only step that loses information.

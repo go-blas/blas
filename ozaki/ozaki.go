@@ -244,7 +244,9 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 		step := max(kc, 1) // kc >= 1 here; the max keeps a bug from looping forever
 		for h0 := 0; h0 < k; h0 += step {
 			kk := min(step, k-h0)
-			be.MatMul(m, n, kk, ar[h0:], k, bt[h0:], k, cbuf, n)
+			if err := be.MatMul(m, n, kk, ar[h0:], k, bt[h0:], k, cbuf, n); err != nil {
+				return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
+			}
 			for i, v := range cbuf {
 				acc[i] += int64(v)
 			}

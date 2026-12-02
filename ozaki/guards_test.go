@@ -27,6 +27,73 @@ func TestScaleExpZeroAndNonFinite(t *testing.T) {
 	}
 }
 
+// A zero entry before a wrong one must not hide it (review of PR 19: the
+// oracle once computed 0/0 = NaN for the exact-zero entry and passed the rest).
+func TestOracleSeesErrorAfterExactZero(t *testing.T) {
+	a := []float64{0, 1, 0, 1} // 2x2 column-major: row 0 is zero, row 1 is ones
+	b := []float64{1, 1}
+	h, err := ScaleBits(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := exactGemm(2, 1, 2, a, 2, b, 2)
+	e := boundE(2, 1, 2, a, 2, b, 2, h)
+	good := []float64{0, 2}
+	if w := violation(good, 2, 2, 1, exact, e, 1); w != 0 {
+		t.Fatalf("exact result: ratio %g, want 0", w)
+	}
+	bad := []float64{0, 2.001}
+	if w := violation(bad, 2, 2, 1, exact, e, 1); !(w > 1) {
+		t.Fatalf("wrong result passes: ratio %g", w)
+	}
+	nan := []float64{0, math.NaN()}
+	if w := violation(nan, 2, 2, 1, exact, e, 1); !(w > 1) {
+		t.Fatalf("NaN result passes: ratio %g", w)
+	}
+	// the real entry point is within the bound on this very input.
+	checkBound(t, 2, 1, 2, a, 2, b, 2, nil)
+}
+
+// failing is a backend whose MatMul fails on its n-th call (counting from 1).
+type failing struct {
+	CPUFP32
+	calls *int
+	at    int
+	err   error
+}
+
+func (f failing) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
+	*f.calls++
+	if *f.calls == f.at {
+		return f.err
+	}
+	return f.CPUFP32.MatMul(m, n, k, a, lda, bt, ldb, c, ldc)
+}
+
+func TestBackendErrorPropagates(t *testing.T) {
+	boom := errors.New("device lost")
+	// K = 3000 needs 3 chunks of at most 1024 for modulus 256; fail the 2nd call.
+	const k = 3000
+	a := make([]float64, k)
+	for i := range a {
+		a[i] = 1 + float64(i%7)
+	}
+	for _, at := range []int{1, 2} {
+		calls := 0
+		c := []float64{42}
+		err := Gemm(1, 1, k, a, 1, a, k, c, 1, &Options{Backend: failing{calls: &calls, at: at, err: boom}})
+		if !errors.Is(err, ErrBackend) || !errors.Is(err, boom) {
+			t.Fatalf("at=%d: err=%v, want ErrBackend wrapping the backend's error", at, err)
+		}
+		if c[0] != 42 {
+			t.Fatalf("at=%d: C written (%v) although the backend failed", at, c[0])
+		}
+		if calls != at {
+			t.Fatalf("at=%d: %d calls, Gemm must stop at the first failure", at, calls)
+		}
+	}
+}
+
 func TestNegativeDimensionsNamed(t *testing.T) {
 	a := make([]float64, 16)
 	for _, d := range [][3]int{{-1, 2, 2}, {2, -1, 2}, {2, 2, -1}} {
