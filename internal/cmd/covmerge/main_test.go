@@ -53,6 +53,9 @@ func TestMergeRefusals(t *testing.T) {
 	} {
 		if _, _, err := merge(c.paths); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to mention %q", name, err, c.want)
+		} else if (name == "malformed" || name == "missing") && strings.Contains(err.Error(), "no blocks") {
+			// an unreadable file is not "an empty profile": say what failed
+			t.Errorf("%s: err = %v, reports an empty profile instead of the parse failure", name, err)
 		}
 	}
 }
