@@ -106,8 +106,6 @@ jobs:
         if: matrix.shard == 'rest'
       - run: go build ./...
         if: matrix.shard == 'rest'
-      - run: exit 1 # PROOF ONLY, reverted next commit: one red shard must turn the gate red
-        if: matrix.shard == 'ref'
       - name: Test shard + coverage profile
         shell: bash
         env:
