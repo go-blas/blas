@@ -40,11 +40,26 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("covmerge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "the merged profile to write")
+	needs := fs.String("needs", "", "the result of the jobs this one needs; anything but \"success\" is refused")
 	if err := fs.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	// -needs is the workflow's `needs.<job>.result`. A job that depends on
+	// another is SKIPPED when it fails, and a skipped required check counts as
+	// passing; the gate therefore runs `if: always()` and asks here, first,
+	// whether the shards succeeded. Given and not "success" (failure,
+	// cancelled, skipped, or an expression that came out empty) is a refusal.
+	needsGiven := false
+	fs.Visit(func(f *flag.Flag) { needsGiven = needsGiven || f.Name == "needs" })
+	if needsGiven && *needs != "success" {
+		fmt.Fprintf(stderr, "covmerge: the shards' result is %q, not \"success\"\n", *needs)
+		return 1
+	}
+	if needsGiven && *out == "" && fs.NArg() == 0 {
+		return 0
 	}
 	if *out == "" || fs.NArg() == 0 {
 		fmt.Fprintln(stderr, "usage: covmerge -o merged.out profile [profile...]")
@@ -73,6 +88,17 @@ func merge(paths []string) (string, int, error) {
 		if err != nil {
 			return "", 0, fmt.Errorf("%s: %w", path, err)
 		}
+		// Every input must hold blocks: a shard whose profile is only its
+		// `mode:` line would otherwise vanish from the sum while the others
+		// keep it non-empty, and the packages only that shard covers would
+		// leave the gate unseen.
+		inFile := 0
+		for _, p := range profiles {
+			inFile += len(p.Blocks)
+		}
+		if inFile == 0 {
+			return "", 0, fmt.Errorf("%s: the profile holds no blocks at all: a shard that measured nothing", path)
+		}
 		for _, p := range profiles {
 			if mode == "" {
 				mode = p.Mode
@@ -89,9 +115,6 @@ func merge(paths []string) (string, int, error) {
 				count[k] += b.Count
 			}
 		}
-	}
-	if len(count) == 0 {
-		return "", 0, errors.New("the profiles hold no blocks at all: nothing was merged")
 	}
 	keys := make([]key, 0, len(count))
 	for k := range count {

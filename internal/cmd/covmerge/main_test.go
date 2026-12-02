@@ -42,11 +42,14 @@ func TestMergeRefusals(t *testing.T) {
 		paths []string
 		want  string
 	}{
-		"mode":      {[]string{atomic, set}, "mode"},
-		"numstmt":   {[]string{atomic, stm}, "statements"},
-		"empty":     {[]string{empty}, "no blocks"},
-		"malformed": {[]string{bad}, "bad.out"},
-		"missing":   {[]string{filepath.Join(d, "none.out")}, "none.out"},
+		"mode":    {[]string{atomic, set}, "mode"},
+		"numstmt": {[]string{atomic, stm}, "statements"},
+		"empty":   {[]string{empty}, "no blocks"},
+		// one empty shard beside a shard with blocks: the merged total is
+		// not empty, the shard's own profile is.
+		"empty shard": {[]string{atomic, empty}, "e.out"},
+		"malformed":   {[]string{bad}, "bad.out"},
+		"missing":     {[]string{filepath.Join(d, "none.out")}, "none.out"},
 	} {
 		if _, _, err := merge(c.paths); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to mention %q", name, err, c.want)
@@ -80,6 +83,23 @@ func TestRun(t *testing.T) {
 		if (name == "no -o" || name == "no profile") && !strings.Contains(se.String(), "usage:") {
 			t.Errorf("%s: stderr %q does not say the usage", name, se.String())
 		}
+	}
+	// The gate's first step: the shards' result alone, no profile.
+	if rc := run([]string{"-needs", "success"}, &so, &se); rc != 0 {
+		t.Errorf("-needs success: rc %d, want 0", rc)
+	}
+	for _, r := range []string{"failure", "cancelled", "skipped", ""} {
+		se.Reset()
+		if rc := run([]string{"-needs", r}, &so, &se); rc != 1 || !strings.Contains(se.String(), "not \"success\"") {
+			t.Errorf("-needs %q: rc %d (%q), want 1 and a refusal", r, rc, se.String())
+		}
+		// a refusal comes before any merge, whatever else was given
+		if rc := run([]string{"-needs", r, "-o", out, a}, &so, &se); rc != 1 {
+			t.Errorf("-needs %q with a profile: rc %d, want 1", r, rc)
+		}
+	}
+	if rc := run([]string{"-needs", "success", "-o", out, a}, &so, &se); rc != 0 {
+		t.Errorf("-needs success with a profile: rc %d, want 0", rc)
 	}
 	if rc := run([]string{"-h"}, &so, &se); rc != 0 {
 		t.Errorf("-h: rc %d, want 0", rc)

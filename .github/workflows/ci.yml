@@ -128,12 +128,19 @@ jobs:
   test-macos-gate:
     name: test (macos-latest)
     needs: test-macos
+    # A job whose `needs` failed is SKIPPED, and a skipped required check
+    # counts as passing: without always() a red shard would turn this gate
+    # grey, not red. The first step reads the shards' result and refuses
+    # anything but success.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.3
+      - name: Every shard must have succeeded
+        run: (cd internal/cmd && go run ./covmerge -needs "${{ needs.test-macos.result }}")
       - uses: actions/download-artifact@v8
         with:
           pattern: cover-*
@@ -142,8 +149,21 @@ jobs:
         # The shards ran on arm64 macOS: the profile names the sources by
         # import path, so reading it on another host is exact.
         run: |
-          (cd internal/cmd && go run ./covmerge -o ../../cover.out ../../cover-lapack.out ../../cover-ref.out ../../cover-rest.out)
+          (cd internal/cmd && go run ./covmerge -o ../../cover.out ../../cover-*.out)
           (cd internal/cmd && go tool covblocks ../../cover.out)
+
+  # The maintenance tools (internal/cmd is a module of its own, so the
+  # `./...` of the jobs above never enters it): vet and test them, covmerge
+  # and guardmut included.
+  tools:
+    name: internal/cmd tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.3
+      - run: cd internal/cmd && go vet ./... && go test ./...
 
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
