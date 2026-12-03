@@ -133,7 +133,17 @@ func fuzzOrmqr[T float](t *testing.T, sdSel, trSel uint8, m8, n8, k8, ldaD, ldcD
 		return
 	}
 	if dflt {
-		classSame(t, "c", cs[0], cs[1])
+		if fl := flavor % 5; fl == 2 || fl == 3 {
+			// An infinity (or an overflow to one) in a reflector multiplies a
+			// quantity that, in exact arithmetic, is a difference of nearly equal
+			// products: its rounding noise, whose sign and exact-zero-ness depend
+			// on the order of the sums, so which of NaN, +Inf and -Inf an element
+			// becomes is not defined. Only finite against non-finite is compared.
+			// See classSameNonFinite for the measured case.
+			nonFiniteSame(t, "c", cs[0], cs[1])
+		} else {
+			classSame(t, "c", cs[0], cs[1])
+		}
 	}
 	if flavor%5 != 0 || !modest(a0, t0, c0) {
 		return

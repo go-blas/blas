@@ -657,6 +657,29 @@ func nanInfQ[T float](t *testing.T, ims []qimpl[T]) {
 	}
 }
 
+// nonFiniteSame is classSame with NaN, +Inf and -Inf one class: an element is
+// finite in both or non-finite in both.
+//
+// Why Sormqr needs it when a reflector holds an infinity or an overflow
+// (testdata/fuzz/FuzzSormqr/f4bc486dfea66069, float32, amd64): with V(2,1) =
+// +Inf, c[1] is -Inf in lapack and +Inf in netlib. Replacing the infinity with
+// 1e30 gives -1.4948e22 in lapack, +7.474e21 in netlib, and -1.4997e22 in float64
+// (netlib's port): the true value is the difference of products of order 1e30
+// that cancel, so the result is the rounding noise times the huge entry. The
+// float32 of netlib is the one that is off (wrong sign, half the size); lapack's
+// -Inf is the limit of the exact result as the entry grows. NaN against Inf has
+// the same cause (Inf times an exactly-zero noise against Inf times a non-zero
+// one), so neither class is defined, only finite against non-finite is.
+func nonFiniteSame[T float](t *testing.T, what string, a, b []T) {
+	t.Helper()
+	nonFinite := func(v T) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
+	for i := range a {
+		if nonFinite(a[i]) != nonFinite(b[i]) {
+			t.Fatalf("%s: element %d is %g in lapack and %g in netlib", what, i, a[i], b[i])
+		}
+	}
+}
+
 func classSame[T float](t *testing.T, what string, a, b []T) {
 	t.Helper()
 	for i := range a {
