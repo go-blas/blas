@@ -139,6 +139,33 @@ the tridiagonal problem by divide and conquer (`xstedc`, `xlaed0` to `xlaed4`,
 and the deferral of their performance table are in
 [docs/design.md](docs/design.md) decision 13.
 
+## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
+
+```go
+// C := A*B (column-major) through 16 exact integer GEMMs and the Chinese
+// Remainder Theorem; the moduli count is the precision/speed knob.
+err := ozaki.Gemm(m, n, k, a, lda, b, ldb, c, ldc, &ozaki.Options{Moduli: 16})
+```
+
+`ozaki` is the **reference port** of the Ozaki scheme II (Ozaki, Uchino, Imamura,
+arXiv 2504.08009): one power-of-two scale per row of A and column of B,
+truncation, residues modulo pairwise-coprime moduli, one exact small-integer GEMM
+per modulus, CRT reconstruction. It is the equality oracle for the integer-GEMM
+backends to come (GPU simdgroup matrices, neural engine, SME), so the integer
+GEMM is a `Backend` interface carrying its accumulator bound (`Lambda`: 2^31-1
+for int32, 2^24 for a float32 accumulator); the scheme cuts K into chunks
+whenever K times the squared residue radius would exceed it. `ozaki.CPU{}` (pure
+Go, int32) is the first backend; `CPU16` (16-bit residues) and `CPUFP32` (a
+float32-accumulator model) test the other paths. Inf and NaN are refused
+(`ErrNonFinite`); sizes are bounded before any allocation.
+
+The contract is an **error bound**, derived in the package documentation and
+asserted in the tests against a `math/big` oracle, not equality with `Dgemm`.
+It comes from the truncation step and is relative to the row and column norms:
+**on rows with skewed magnitudes the emulation can be less accurate than
+native** (Mazumder et al., arXiv 2609.37693, Section VIII-E). It is a reference,
+not a fast routine: no timing is claimed.
+
 ## Next
 
 Complex BLAS (`Cgemm`, `Zgemm`, `Zgemv`, `Zdotc`/`Zdotu`, ... on `complex64` and

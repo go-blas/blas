@@ -768,6 +768,31 @@ From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
 
 Switching ndarray to this module is a later pull request.
 
+## Ozaki scheme II reference (package `ozaki`)
+
+`ozaki.Gemm` emulates `C := A*B` in float64 with exact small-integer GEMMs and
+the Chinese Remainder Theorem (Ozaki, Uchino, Imamura, arXiv 2504.08009;
+accumulator-bound chunking and the skewed-row caveat from Mazumder, Calotoiu,
+Hoefler, arXiv 2609.37693 Sections III-C and VIII-E). It is the equality oracle
+for the accelerator backends, not a fast path: it is a separate package, takes
+no part in `Dgemm`, and the pure-Go `CPU` backend is slow by design.
+
+- The integer GEMM is the `Backend` interface (`Lambda`, `InputBits`,
+  `MatMul`). The scheme, not the backend, cuts K into chunks of at most
+  `Lambda/rho^2` terms per modulus, so an FP32-accumulator backend
+  (`Lambda = 2^24`) and an int32 one run the same code.
+- The contract is the bound of the package documentation (derived from the
+  truncation step, tested against `math/big`), not bit identity with `Dgemm`.
+  It is relative to row and column norms and can be worse than native on skewed
+  rows; the test suite shows an entry where it is.
+- Inf and NaN are refused (`ErrNonFinite`); the working storage is computed
+  exactly before allocation and refused above `MaxWorkBytes`. The CRT step is
+  Garner's mixed-radix form with `math/big` for the final assembly, which
+  yields the same unique integer as the paper's direct sum.
+- Deferred: transposes and `alpha`/`beta`, a threaded CPU backend, the Metal,
+  Neural Engine and SME backends, the accurate scaling variant ("OS II-accu")
+  and measurements against `Dgemm`.
+
 ## Testing the guards
 
 Every argument guard is a line ending in `// guard`. `internal/cmd/guardmut`
