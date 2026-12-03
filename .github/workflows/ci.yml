@@ -83,6 +83,12 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
+      # One macOS runner at a time: with the three shards queued together the
+      # `ref` shard was "not acquired by Runner of type hosted even after
+      # multiple attempts" (cancelled after 15 min with no step run, "due to
+      # capacity constraints ... macOS arm64") on 4 of 4 attempts over two
+      # runs, while lapack and rest got theirs each time.
+      max-parallel: 1
       matrix:
         include:
           - { shard: lapack, only: github.com/go-blas/blas/lapack }
