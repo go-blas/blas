@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -64,6 +64,112 @@ jobs:
           # release (deprecation check), so every new fleettools tag broke
           # this step until the checksum database caught up.
           (cd internal/cmd && go tool covblocks ../../cover.out)
+
+  # The macOS lane of the gate above, in three runners instead of one. The
+  # hosted macOS runner has 3 cores and the -race suite does not fit in one
+  # 30-minute `go test` there any more: on main (2026-11-29, f351994) the
+  # packages ran concurrently and took root 538 s, internal/ref 1082 s,
+  # lapack 1585 s of the 1800 s allowed; two later runs on one head timed out
+  # in lapack (internal/ref 1309 s and 1542 s in the same runs). Each shard
+  # below has a runner, and a 30-minute budget, of its own. Every shard still
+  # passes -coverpkg for the WHOLE module, so a block that another package's
+  # tests cover is counted in the shard that ran those tests; covmerge sums
+  # the three profiles and the gate job reads the sum, with the same
+  # covblocks, so it holds the same packages to the same 100%.
+  # The gate job keeps the name `test (macos-latest)` that a required status
+  # check refers to.
+  test-macos:
+    name: test shard ${{ matrix.shard }} (macos-latest)
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      # One macOS runner at a time: with the three shards queued together the
+      # `ref` shard was "not acquired by Runner of type hosted even after
+      # multiple attempts" (cancelled after 15 min with no step run, "due to
+      # capacity constraints ... macOS arm64") on 4 of 4 attempts over two
+      # runs, while lapack and rest got theirs each time.
+      max-parallel: 1
+      matrix:
+        include:
+          - { shard: lapack, only: github.com/go-blas/blas/lapack }
+          - { shard: ref,    only: github.com/go-blas/blas/internal/ref }
+          # rest: every package that is neither of the two above, computed
+          # (a package added later joins this shard, never none).
+          - { shard: rest,   only: "" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.3
+      - run: go version
+      - name: gofmt must print nothing
+        if: matrix.shard == 'rest'
+        shell: bash
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "::error::gofmt -l lists: $out"; exit 1; fi
+      - run: go vet ./...
+        if: matrix.shard == 'rest'
+      - run: go build ./...
+        if: matrix.shard == 'rest'
+      - name: Test shard + coverage profile
+        shell: bash
+        env:
+          ONLY: ${{ matrix.only }}
+        run: |
+          COVERPKG=$(go list ./... | paste -sd, -)
+          if [ -n "$ONLY" ]; then
+            PKGS="$ONLY"
+          else
+            PKGS=$(go list -f '{{if or (eq .ImportPath "github.com/go-blas/blas/lapack") (eq .ImportPath "github.com/go-blas/blas/internal/ref")}}{{else}}{{.ImportPath}}{{end}}' ./...)
+          fi
+          echo "packages: $PKGS"
+          go test -race -timeout 30m -coverpkg="$COVERPKG" -coverprofile=cover-${{ matrix.shard }}.out $PKGS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cover-${{ matrix.shard }}
+          path: cover-${{ matrix.shard }}.out
+          if-no-files-found: error
+
+  test-macos-gate:
+    name: test (macos-latest)
+    needs: test-macos
+    # A job whose `needs` failed is SKIPPED, and a skipped required check
+    # counts as passing: without always() a red shard would turn this gate
+    # grey, not red. The first step reads the shards' result and refuses
+    # anything but success.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.3
+      - name: Every shard must have succeeded
+        run: (cd internal/cmd && go run ./covmerge -needs "${{ needs.test-macos.result }}")
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cover-*
+          merge-multiple: true
+      - name: Merge the shard profiles + 100% coverage gate
+        # The shards ran on arm64 macOS: the profile names the sources by
+        # import path, so reading it on another host is exact.
+        run: |
+          (cd internal/cmd && go run ./covmerge -o ../../cover.out ../../cover-*.out)
+          (cd internal/cmd && go tool covblocks ../../cover.out)
+
+  # The maintenance tools (internal/cmd is a module of its own, so the
+  # `./...` of the jobs above never enters it): vet and test them, covmerge
+  # and guardmut included.
+  tools:
+    name: internal/cmd tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.3
+      - run: cd internal/cmd && go vet ./... && go test ./...
 
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
