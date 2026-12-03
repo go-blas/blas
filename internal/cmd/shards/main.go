@@ -30,6 +30,7 @@ var table = map[string][]string{
 		"github.com/go-blas/blas/internal/kernels",
 		"github.com/go-blas/blas/internal/oracle",
 		"github.com/go-blas/blas/netlib",
+		"github.com/go-blas/blas/ozaki",
 	},
 }
 
