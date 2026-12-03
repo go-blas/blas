@@ -44,12 +44,17 @@ func modest[T float](vs ...[]T) bool {
 	return true
 }
 
-// plant puts a NaN, an infinity, a huge or a tiny value into v, by flavor.
+// plantedIndex is the element of an n-element slice that plant overwrites.
+func plantedIndex(n int, seed uint64) int { return int(seed>>8) % n }
+
+// plant puts a NaN (flavor 1), an infinity (2), the largest finite float32
+// (3, an entry at the float32 overflow threshold: finite, but its products
+// overflow) or the smallest subnormal (4) into v, by flavor % 5.
 func plant[T float](v []T, seed uint64, flavor uint8) {
 	if len(v) == 0 {
 		return
 	}
-	i := int(seed>>8) % len(v)
+	i := plantedIndex(len(v), seed)
 	switch flavor % 5 {
 	case 1:
 		v[i] = T(math.NaN())

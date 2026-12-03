@@ -660,7 +660,8 @@ func nanInfQ[T float](t *testing.T, ims []qimpl[T]) {
 // nonFiniteSame is classSame with NaN, +Inf and -Inf one class: an element is
 // finite in both or non-finite in both.
 //
-// Why Sormqr needs it when a reflector holds an infinity or an overflow
+// Why Sormqr needs it when a reflector holds an infinity (flavor 2 of plant;
+// the float32 overflow threshold, flavor 3, is weaker still, see fuzzOrmqr)
 // (testdata/fuzz/FuzzSormqr/f4bc486dfea66069, float32, amd64): with V(2,1) =
 // +Inf, c[1] is -Inf in lapack and +Inf in netlib. Replacing the infinity with
 // 1e30 gives -1.4948e22 in lapack, +7.474e21 in netlib, and -1.4997e22 in float64
