@@ -63,6 +63,13 @@ func TestRun(t *testing.T) {
 		t.Fatalf("lapack: code %d, out %q, err %q", code, out.String(), errb.String())
 	}
 
+	// A flag the parser refused stops there: no second, usage message.
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"-nope"}, &out, &errb, list); code != 2 || strings.Contains(errb.String(), "usage: shards") {
+		t.Fatalf("bad flag: code %d, err %q", code, errb.String())
+	}
+
 	bad := func() ([]string, error) { return []string{"github.com/go-blas/blas/unassigned"}, nil }
 	failing := func() ([]string, error) { return nil, errors.New("boom") }
 	for _, c := range []struct {
