@@ -43,6 +43,13 @@ func TestTableIsAPartitionOfTheModule(t *testing.T) {
 	}
 }
 
+func TestGoListRefusesADirectoryThatIsNoModule(t *testing.T) {
+	pkgs, err := goList(t.TempDir())
+	if err == nil || pkgs != nil || !strings.Contains(err.Error(), "go list ./... in") {
+		t.Fatalf("pkgs %v, err %v", pkgs, err)
+	}
+}
+
 func TestRun(t *testing.T) {
 	list := func() ([]string, error) {
 		var all []string
@@ -65,7 +72,7 @@ func TestRun(t *testing.T) {
 		code int
 		want string
 	}{
-		{"bad flag", []string{"-nope"}, list, 2, ""},
+		{"bad flag", []string{"-nope"}, list, 2, "flag provided but not defined"},
 		{"no shard", nil, list, 2, "usage:"},
 		{"stray arg", []string{"-shard", "ref", "x"}, list, 2, "usage:"},
 		{"go list fails", []string{"-shard", "ref"}, failing, 1, "boom"},
