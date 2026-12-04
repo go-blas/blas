@@ -133,15 +133,42 @@ func fuzzOrmqr[T float](t *testing.T, sdSel, trSel uint8, m8, n8, k8, ldaD, ldcD
 		return
 	}
 	if dflt {
-		if fl := flavor % 5; fl == 2 || fl == 3 {
-			// An infinity (or an overflow to one) in a reflector multiplies a
-			// quantity that, in exact arithmetic, is a difference of nearly equal
-			// products: its rounding noise, whose sign and exact-zero-ness depend
-			// on the order of the sums, so which of NaN, +Inf and -Inf an element
-			// becomes is not defined. Only finite against non-finite is compared.
-			// See classSameNonFinite for the measured case.
-			nonFiniteSame(t, "c", cs[0], cs[1])
-		} else {
+		fl := flavor % 5
+		// The planted entry is read only when it is strictly below the diagonal
+		// of one of the first k columns, inside nq rows (the rest of A is R, the
+		// unit diagonal or padding, never referenced).
+		pi := plantedIndex(len(a), seed)
+		referenced := len(a) > 0 && pi/lda < k && pi%lda < nq && pi%lda > pi/lda
+		switch {
+		case (fl == 2 || fl == 3) && referenced:
+			// Reference LAPACK (dlarfb, dormqr) defines no result for an infinity
+			// or an overflow in a reflector, and every element of C depends on it
+			// (Q = H1...Hk mixes all rows, or all columns, of C). What an
+			// infinity gives is Inf times the rounding noise of a difference of
+			// nearly equal products, so NaN, +Inf and -Inf, and the sign, depend
+			// on the order of the sums (measured: f4bc486dfea66069, -Inf against
+			// +Inf; with 1e30 for the infinity, -1.49e22 against +7.47e21).
+			// MaxFloat32 is finite, but a product overflows or not by the
+			// rounding of a fused or a separate multiply, so even finite against
+			// non-finite is not defined (measured: 1.03e30 against NaN, corpus
+			// entry overflow-edge-flavor3). Asserted here: both agree on the error, A
+			// is not modified, nothing panics (above), the padding rows of C are
+			// not written (below), and for an infinity an element is finite in
+			// both or non-finite in both: a result that came out 0 where the
+			// other side has Inf is a lost reflector, not noise.
+			if fl == 2 {
+				nonFiniteSame(t, "c", cs[0], cs[1])
+			}
+			for i := range cs {
+				for j := 0; j < n; j++ {
+					for r := m; r < ldc && j*ldc+r < len(cs[i]); r++ {
+						if j*ldc+r < len(c0) && cs[i][j*ldc+r] != c0[j*ldc+r] {
+							t.Fatalf("%s wrote the padding of C at (%d,%d)", ims[i].name, r, j)
+						}
+					}
+				}
+			}
+		default:
 			classSame(t, "c", cs[0], cs[1])
 		}
 	}
