@@ -103,10 +103,24 @@ func TestCheckMatrix(t *testing.T) {
 }
 
 func TestMatrixShards(t *testing.T) {
-	text := []byte("jobs:\n  x:\n    strategy:\n      matrix:\n        shard: [0, 1]\n  y:\n    strategy:\n      matrix:\n        include:\n          # a comment\n          - { shard: lapack }\n          -   {shard: ref}\n")
+	text := []byte("jobs:\n  x:\n    strategy:\n      matrix:\n        shard: [0, 1]\n  test-macos:\n    strategy:\n      matrix:\n        include:\n          # a comment\n          - { shard: lapack }\n          -   {shard: ref}\n  y:\n    strategy:\n      matrix:\n        include:\n          - { shard: decoy }\n")
 	got, err := matrixShards(text)
 	if err != nil || strings.Join(got, ",") != "lapack,ref" {
 		t.Fatalf("got %v, %v", got, err)
+	}
+	// A shard line in a job BEFORE test-macos is not read either, and a
+	// test-macos job that is the last one is read to the end.
+	text = []byte("jobs:\n  y:\n    include:\n      - { shard: decoy }\n  test-macos:\n    include:\n      - { shard: ref }\n")
+	if got, err := matrixShards(text); err != nil || strings.Join(got, ",") != "ref" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	// Only another job has rows: the macOS job has none, so it is refused.
+	text = []byte("jobs:\n  test-macos:\n    steps: []\n  y:\n    include:\n      - { shard: decoy }\n")
+	if got, err := matrixShards(text); err == nil || got != nil {
+		t.Fatalf("a decoy row of another job was read: %v, %v", got, err)
+	}
+	if got, err := matrixShards([]byte("jobs:\n  y:\n    - { shard: ref }\n")); err == nil || got != nil || !strings.Contains(err.Error(), "no job test-macos") {
+		t.Fatalf("a workflow without the macOS job was accepted: %v, %v", got, err)
 	}
 	if got, err := matrixShards([]byte("jobs: {}\n")); err == nil || got != nil {
 		t.Fatalf("a workflow without a shard list was accepted: %v, %v", got, err)
@@ -174,6 +188,15 @@ func TestFindRoot(t *testing.T) {
 	}
 }
 
+func TestGoListUsesGoBinary(t *testing.T) {
+	old := goBinary
+	goBinary = "no-such-go-command"
+	defer func() { goBinary = old }()
+	if pkgs, err := goList(t.TempDir()); err == nil || pkgs != nil || !strings.Contains(err.Error(), "no-such-go-command") {
+		t.Fatalf("goList ignored goBinary: %v, %v", pkgs, err)
+	}
+}
+
 func TestGoListRefusesADirectoryThatIsNoModule(t *testing.T) {
 	pkgs, err := goList(t.TempDir())
 	if err == nil || pkgs != nil || !strings.Contains(err.Error(), "go list ./... in") {
@@ -190,7 +213,7 @@ func TestRun(t *testing.T) {
 		return all, nil
 	}
 	ci := func() ([]byte, error) {
-		return []byte("- { shard: lapack }\n- { shard: ref }\n- { shard: rest }\n"), nil
+		return []byte("jobs:\n  test-macos:\n    - { shard: lapack }\n    - { shard: ref }\n    - { shard: rest }\n"), nil
 	}
 	var out, errb bytes.Buffer
 	if code := run([]string{"-shard", "lapack"}, &out, &errb, list, ci); code != 0 || out.String() != "github.com/go-blas/blas/lapack\n" {
@@ -207,8 +230,8 @@ func TestRun(t *testing.T) {
 	bad := func() ([]string, error) { return []string{"github.com/go-blas/blas/unassigned"}, nil }
 	failing := func() ([]string, error) { return nil, errors.New("boom") }
 	ciFails := func() ([]byte, error) { return nil, errors.New("no workflow") }
-	ciShort := func() ([]byte, error) { return []byte("- { shard: lapack }\n"), nil }
-	ciEmpty := func() ([]byte, error) { return []byte("jobs: {}\n"), nil }
+	ciShort := func() ([]byte, error) { return []byte("jobs:\n  test-macos:\n    - { shard: lapack }\n"), nil }
+	ciEmpty := func() ([]byte, error) { return []byte("jobs:\n  test-macos:\n    steps: []\n"), nil }
 	for _, c := range []struct {
 		name string
 		argv []string
