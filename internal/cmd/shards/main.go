@@ -7,15 +7,21 @@
 // coverage counted twice, and a listed package that no longer exists is a
 // stale row.
 //
-//	go run ./shards -shard lapack      (run from the module root's tree)
+// It also refuses an empty shard, and a table and a workflow matrix
+// (.github/workflows/ci.yml) that do not name the same shards.
+//
+//	go run ./shards -shard lapack      (from anywhere inside the repository)
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -34,12 +40,105 @@ var table = map[string][]string{
 	},
 }
 
+// workflow is the CI workflow whose macOS matrix names the shards, relative to
+// the repository root.
+const workflow = ".github/workflows/ci.yml"
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, func() ([]string, error) { return goList("../..") }))
+	root := func() (string, error) { return findRoot(goEnvGOMOD) }
+	list := func() ([]string, error) {
+		dir, err := root()
+		if err != nil {
+			return nil, err
+		}
+		return goList(dir)
+	}
+	ci := func() ([]byte, error) {
+		dir, err := root()
+		if err != nil {
+			return nil, err
+		}
+		return os.ReadFile(filepath.Join(dir, workflow))
+	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, list, ci))
 }
 
-// goList lists the packages of the module whose root is dir (this program
-// lives in internal/cmd, a module of its own, so dir is two levels up).
+// goEnvGOMOD asks the go command for the go.mod of the module it is run in.
+func goEnvGOMOD() (string, error) {
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		return "", fmt.Errorf("go env GOMOD: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// findRoot returns the root of the library module, the nearest go.mod above the
+// module this program lives in (internal/cmd, a module of its own), wherever
+// in the tree the program is run from. gomod is the answer of `go env GOMOD`.
+func findRoot(gomod func() (string, error)) (string, error) {
+	mod, err := gomod()
+	if err != nil {
+		return "", err
+	}
+	if mod == "" || mod == os.DevNull {
+		return "", errors.New("not inside a Go module: go env GOMOD is empty")
+	}
+	dir := filepath.Dir(filepath.Dir(mod))
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("no go.mod above %s", mod)
+		}
+		dir = parent
+	}
+}
+
+// matrixShards reads the shard names of the macOS matrix in the workflow text:
+// the lines of the form `- { shard: NAME }`.
+func matrixShards(ci []byte) ([]string, error) {
+	var names []string
+	for _, m := range matrixLine.FindAllSubmatch(ci, -1) {
+		names = append(names, string(m[1]))
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no `- { shard: NAME }` line in %s", workflow)
+	}
+	return names, nil
+}
+
+var matrixLine = regexp.MustCompile(`(?m)^\s*-\s*\{\s*shard:\s*([A-Za-z0-9_-]+)\s*\}\s*$`)
+
+// checkMatrix refuses a table and a workflow matrix that do not name the same
+// shards: a shard of the matrix the table lacks fails at run time, a shard of
+// the table the matrix lacks would never run.
+func checkMatrix(tbl map[string][]string, matrix []string) error {
+	var problems []string
+	inMatrix := map[string]bool{}
+	for _, name := range matrix {
+		if inMatrix[name] {
+			problems = append(problems, fmt.Sprintf("shard %s is twice in the matrix of %s", name, workflow))
+		}
+		inMatrix[name] = true
+		if _, ok := tbl[name]; !ok {
+			problems = append(problems, fmt.Sprintf("shard %s is in the matrix of %s but not in the table", name, workflow))
+		}
+	}
+	for name := range tbl {
+		if !inMatrix[name] {
+			problems = append(problems, fmt.Sprintf("shard %s is in the table but not in the matrix of %s", name, workflow))
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	sort.Strings(problems)
+	return fmt.Errorf("the shard table and the workflow disagree:\n  %s", strings.Join(problems, "\n  "))
+}
+
+// goList lists the packages of the module whose root is dir.
 func goList(dir string) ([]string, error) {
 	cmd := exec.Command("go", "list", "./...")
 	cmd.Dir = dir
@@ -60,6 +159,9 @@ func check(tbl map[string][]string, pkgs []string) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if len(tbl[name]) == 0 {
+			problems = append(problems, fmt.Sprintf("shard %s is empty", name))
+		}
 		for _, p := range tbl[name] {
 			if prev, ok := owner[p]; ok {
 				problems = append(problems, fmt.Sprintf("%s is in two shards: %s and %s", p, prev, name))
@@ -87,7 +189,7 @@ func check(tbl map[string][]string, pkgs []string) error {
 	return fmt.Errorf("the shard table is not a partition of the module:\n  %s", strings.Join(problems, "\n  "))
 }
 
-func run(argv []string, stdout, stderr io.Writer, list func() ([]string, error)) int {
+func run(argv []string, stdout, stderr io.Writer, list func() ([]string, error), ci func() ([]byte, error)) int {
 	fs := flag.NewFlagSet("shards", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	shard := fs.String("shard", "", "the shard whose packages to print")
@@ -106,6 +208,19 @@ func run(argv []string, stdout, stderr io.Writer, list func() ([]string, error))
 	// The partition is checked before any shard is answered, so every shard
 	// of the lane fails when one package is unassigned.
 	if err := check(table, pkgs); err != nil {
+		fmt.Fprintln(stderr, "shards:", err)
+		return 1
+	}
+	text, err := ci()
+	if err != nil {
+		fmt.Fprintln(stderr, "shards:", err)
+		return 1
+	}
+	matrix, err := matrixShards(text)
+	if err == nil {
+		err = checkMatrix(table, matrix)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "shards:", err)
 		return 1
 	}

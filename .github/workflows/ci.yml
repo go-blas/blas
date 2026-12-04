@@ -71,7 +71,8 @@ jobs:
   # packages ran concurrently and took root 538 s, internal/ref 1082 s,
   # lapack 1585 s of the 1800 s allowed; two later runs on one head timed out
   # in lapack (internal/ref 1309 s and 1542 s in the same runs). Each shard
-  # below has a runner, and a 30-minute budget, of its own. Every shard still
+  # below has a runner, and a 45-minute `go test` budget (60 for the job), of
+  # its own. Every shard still
   # passes -coverpkg for the WHOLE module, so a block that another package's
   # tests cover is counted in the shard that ran those tests; covmerge sums
   # the three profiles and the gate job reads the sum, with the same
@@ -93,7 +94,8 @@ jobs:
         include:
           # Which packages each shard runs is the table of
           # internal/cmd/shards, the only place that says: it fails every
-          # shard when a package is in no shard or in two.
+          # shard when a package is in no shard or in two, and when this list
+          # and the table do not name the same shards.
           - { shard: lapack }
           - { shard: ref }
           - { shard: rest }
