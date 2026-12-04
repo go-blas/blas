@@ -45,27 +45,37 @@ var table = map[string][]string{
 const workflow = ".github/workflows/ci.yml"
 
 func main() {
-	root := func() (string, error) { return findRoot(goEnvGOMOD) }
-	list := func() ([]string, error) {
-		dir, err := root()
+	list, ci := sources(goEnvGOMOD)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, list, ci))
+}
+
+// sources returns what run reads from the repository: the packages of the
+// library module and the text of the workflow, both found from the root that
+// findRoot gives.
+func sources(gomod func() (string, error)) (list func() ([]string, error), ci func() ([]byte, error)) {
+	list = func() ([]string, error) {
+		dir, err := findRoot(gomod)
 		if err != nil {
 			return nil, err
 		}
 		return goList(dir)
 	}
-	ci := func() ([]byte, error) {
-		dir, err := root()
+	ci = func() ([]byte, error) {
+		dir, err := findRoot(gomod)
 		if err != nil {
 			return nil, err
 		}
 		return os.ReadFile(filepath.Join(dir, workflow))
 	}
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, list, ci))
+	return list, ci
 }
+
+// goBinary is the go command; a variable so that a test can make it missing.
+var goBinary = "go"
 
 // goEnvGOMOD asks the go command for the go.mod of the module it is run in.
 func goEnvGOMOD() (string, error) {
-	out, err := exec.Command("go", "env", "GOMOD").Output()
+	out, err := exec.Command(goBinary, "env", "GOMOD").Output()
 	if err != nil {
 		return "", fmt.Errorf("go env GOMOD: %w", err)
 	}
@@ -83,17 +93,16 @@ func findRoot(gomod func() (string, error)) (string, error) {
 	if mod == "" || mod == os.DevNull {
 		return "", errors.New("not inside a Go module: go env GOMOD is empty")
 	}
+	// One step per path element: past the filesystem root Dir returns its
+	// argument, so the loop cannot run on.
 	dir := filepath.Dir(filepath.Dir(mod))
-	for {
+	for i := strings.Count(dir, string(filepath.Separator)); i >= 0; i-- {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			return dir, nil
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("no go.mod above %s", mod)
-		}
-		dir = parent
+		dir = filepath.Dir(dir)
 	}
+	return "", fmt.Errorf("no go.mod above %s", mod)
 }
 
 // matrixShards reads the shard names of the macOS matrix in the workflow text:

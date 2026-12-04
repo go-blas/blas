@@ -113,6 +113,33 @@ func TestMatrixShards(t *testing.T) {
 	}
 }
 
+func TestSourcesRefuseWhenTheRootIsNotFound(t *testing.T) {
+	failing := func() (string, error) { return "", errors.New("no root") }
+	list, ci := sources(failing)
+	if pkgs, err := list(); err == nil || pkgs != nil || !strings.Contains(err.Error(), "no root") {
+		t.Fatalf("list: %v, %v", pkgs, err)
+	}
+	if text, err := ci(); err == nil || text != nil || !strings.Contains(err.Error(), "no root") {
+		t.Fatalf("ci: %q, %v", text, err)
+	}
+	list, ci = sources(goEnvGOMOD)
+	if pkgs, err := list(); err != nil || len(pkgs) == 0 {
+		t.Fatalf("list: %v, %v", pkgs, err)
+	}
+	if text, err := ci(); err != nil || !strings.Contains(string(text), "shard:") {
+		t.Fatalf("ci: %v", err)
+	}
+}
+
+func TestGoEnvGOMODRefusesAMissingGo(t *testing.T) {
+	old := goBinary
+	goBinary = "no-such-go-command"
+	defer func() { goBinary = old }()
+	if mod, err := goEnvGOMOD(); err == nil || mod != "" || !strings.Contains(err.Error(), "go env GOMOD") {
+		t.Fatalf("%q, %v", mod, err)
+	}
+}
+
 func TestFindRoot(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "internal", "cmd")
