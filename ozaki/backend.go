@@ -64,7 +64,7 @@ func (c CPUBatch) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint1
 	if err := checkBatchArgs(m, n, k, a, bt, ms, res); err != nil {
 		return err
 	}
-	return residuesViaMatMul(c.CPU, m, n, k, a, bt, ms, res)
+	return residuesViaMatMulN(resolveWorkers(0), c.CPU, m, n, k, a, bt, ms, res)
 }
 
 // CPU is the pure-Go backend with int32 accumulation (Lambda = 2^31-1) on
@@ -81,18 +81,12 @@ func (CPU) Lambda() int64 { return 1<<31 - 1 }
 func (CPU) InputBits() int { return 8 }
 
 // MatMul implements Backend.
+//
+// The rows of the result are computed on up to GOMAXPROCS goroutines (a
+// product too small to pay for them runs on the caller's); every entry is the
+// same serial dot product, so the result does not depend on the count.
 func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	for i := 0; i < m; i++ {
-		ar := a[i*lda : i*lda+k]
-		for j := 0; j < n; j++ {
-			br := bt[j*ldb : j*ldb+k]
-			var s int32
-			for h, x := range ar {
-				s += int32(x) * int32(br[h])
-			}
-			c[i*ldc+j] = s
-		}
-	}
+	matMulPar[int32](resolveWorkers(0), m, n, k, a, lda, bt, ldb, c, ldc)
 	return nil
 }
 
@@ -126,16 +120,6 @@ func (CPUFP32) InputBits() int { return 8 }
 
 // MatMul implements Backend.
 func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	for i := 0; i < m; i++ {
-		ar := a[i*lda : i*lda+k]
-		for j := 0; j < n; j++ {
-			br := bt[j*ldb : j*ldb+k]
-			var s float32
-			for h, x := range ar {
-				s += float32(x) * float32(br[h])
-			}
-			c[i*ldc+j] = int32(s)
-		}
-	}
+	matMulPar[float32](resolveWorkers(0), m, n, k, a, lda, bt, ldb, c, ldc)
 	return nil
 }

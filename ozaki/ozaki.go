@@ -48,6 +48,22 @@ type Options struct {
 	Backend Backend
 	// MaxWorkBytes bounds the working storage; 0 means the default.
 	MaxWorkBytes int64
+	// Workers bounds the goroutines of the host phases (scaling, residues of
+	// the operands, the pure-Go integer GEMM, accumulation and Garner's
+	// reconstruction), each split by disjoint rows or index ranges: the
+	// result is bit-identical for every value. 0 means runtime.GOMAXPROCS(0)
+	// and 1 the serial code on the calling goroutine; a negative value is
+	// refused with ErrArg. A BatchBackend's own Residues (CPUBatch included)
+	// is not given this count and uses GOMAXPROCS.
+	Workers int
+}
+
+// workers returns Options.Workers of a possibly nil receiver.
+func (o *Options) workers() int {
+	if o == nil {
+		return 0
+	}
+	return o.Workers
 }
 
 // resolve returns the backend, the number of moduli and the work bound, or an
@@ -66,6 +82,9 @@ func (o *Options) resolve() (Backend, int, int64, error) {
 	}
 	if lam := be.Lambda(); lam < 1 || lam > math.MaxInt32 {
 		return nil, 0, 0, fmt.Errorf("%w: %s has accumulator bound %d, want 1..2^31-1", ErrBackend, be.Name(), lam)
+	}
+	if opt.Workers < 0 {
+		return nil, 0, 0, fmt.Errorf("%w: Workers %d", ErrArg, opt.Workers)
 	}
 	maxS := MaxModuli(be.InputBits())
 	s := opt.Moduli
@@ -191,6 +210,7 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 	if err != nil {
 		return err
 	}
+	workers := resolveWorkers(opt.workers())
 	if m < 0 || n < 0 || k < 0 {
 		return fmt.Errorf("%w: negative dimension m=%d n=%d k=%d", ErrArg, m, n, k)
 	}
@@ -209,11 +229,11 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 
 	// Steps 1 and 2: scaling and truncation, into row-major scaled copies
 	// (B transposed, so that both operands are read along rows).
-	mu, ap, err := scaleRows(m, k, pl.h, func(i, h int) float64 { return a[i+h*lda] })
+	mu, ap, err := scaleRowsPar(workers, m, k, pl.h, func(i, h int) float64 { return a[i+h*lda] })
 	if err != nil {
 		return err
 	}
-	nu, bp, err := scaleRows(n, k, pl.h, func(j, h int) float64 { return b[h+j*ldb] })
+	nu, bp, err := scaleRowsPar(workers, n, k, pl.h, func(j, h int) float64 { return b[h+j*ldb] })
 	if err != nil {
 		return err
 	}
@@ -231,13 +251,13 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 		if err := checkResidues(res, pl.ms, mn); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
 		}
-	} else if err := residuesViaMatMul(be, m, n, k, ap, bp, pl.ms, res); err != nil {
+	} else if err := residuesViaMatMulN(workers, be, m, n, k, ap, bp, pl.ms, res); err != nil {
 		return err
 	}
 
 	// Steps 5 and 6: Garner's reconstruction, the inverse scaling and the one
 	// rounding.
-	reconstruct(pl, res, mu, nu, m, n, c, ldc)
+	reconstructPar(workers, pl, res, mu, nu, m, n, c, ldc)
 	return nil
 }
 
@@ -301,6 +321,15 @@ func checkBatchArgs(m, n, k int, a, bt []float64, ms []int64, res []uint16) erro
 // chunked integer products of the backend, their sum in int64 and its
 // reduction.
 func residuesViaMatMul(be Backend, m, n, k int, ap, bp []float64, ms []int64, res []uint16) error {
+	return residuesViaMatMulN(1, be, m, n, k, ap, bp, ms, res)
+}
+
+// residuesViaMatMulN is residuesViaMatMul with every per-element phase (the
+// residues of the operands, the integer GEMM when the backend is a pure-Go one,
+// the accumulation and the final reduction) split over workers goroutines.
+// Each output element depends on its own inputs only, so res is the same for
+// every worker count.
+func residuesViaMatMulN(workers int, be Backend, m, n, k int, ap, bp []float64, ms []int64, res []uint16) error {
 	mn := m * n
 	ar := make([]int16, m*k)
 	bt := make([]int16, n*k)
@@ -310,8 +339,8 @@ func residuesViaMatMul(be Backend, m, n, k int, ap, bp []float64, ms []int64, re
 	top := maxExp(ap, bp)
 	for t, mod := range ms {
 		p2 = pow2Table(p2, top, mod)
-		reduceInto(ar, ap, mod, p2)
-		reduceInto(bt, bp, mod, p2)
+		reduceIntoPar(workers, ar, ap, mod, p2)
+		reduceIntoPar(workers, bt, bp, mod, p2)
 		rho := mod / 2
 		kc := int(min(be.Lambda()/(rho*rho), maxK))
 		if kc < 1 {
@@ -321,18 +350,12 @@ func residuesViaMatMul(be Backend, m, n, k int, ap, bp []float64, ms []int64, re
 		step := max(kc, 1) // kc >= 1 here; the max keeps a bug from looping forever
 		for h0 := 0; h0 < k; h0 += step {
 			kk := min(step, k-h0)
-			if err := be.MatMul(m, n, kk, ar[h0:], k, bt[h0:], k, cbuf, n); err != nil {
+			if err := matMulWith(workers, be, m, n, kk, ar[h0:], k, bt[h0:], k, cbuf, n); err != nil {
 				return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
 			}
-			addInto(acc, cbuf)
+			addIntoPar(workers, acc, cbuf)
 		}
-		for i, v := range acc {
-			r := v % mod
-			if r < 0 {
-				r += mod
-			}
-			res[t*mn+i] = uint16(r)
-		}
+		modInto(workers, res[t*mn:(t+1)*mn], acc, mod)
 	}
 	return nil
 }

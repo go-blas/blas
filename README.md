@@ -164,6 +164,13 @@ reconstruction is fixed-width (no allocation per entry) and bit-identical to the
 arbitrary-precision one. Inf and NaN are refused
 (`ErrNonFinite`); sizes are bounded before any allocation.
 
+The **host phases run on all cores**: scaling, the residues of the operands, the
+pure-Go integer GEMM, the accumulation and the CRT reconstruction are split into
+disjoint row or index ranges over a bounded worker pool (`Options.Workers`: 0 =
+`GOMAXPROCS`, 1 = serial). Every output element is computed from its own inputs
+by the same serial code, so the result is bit-identical for every worker count;
+tests assert it against the serial path.
+
 The contract is an **error bound**, derived in the package documentation and
 asserted in the tests against a `math/big` oracle, not equality with `Dgemm`.
 It comes from the truncation step and is relative to the row and column norms:
