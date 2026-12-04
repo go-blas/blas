@@ -105,11 +105,37 @@ func findRoot(gomod func() (string, error)) (string, error) {
 	return "", fmt.Errorf("no go.mod above %s", mod)
 }
 
-// matrixShards reads the shard names of the macOS matrix in the workflow text:
-// the lines of the form `- { shard: NAME }`.
+// macosJob is the key of the workflow job whose matrix names the shards.
+const macosJob = "test-macos"
+
+var (
+	jobStart = regexp.MustCompile(`(?m)^  ` + macosJob + `:[ \t]*$`)
+	jobKey   = regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:`)
+)
+
+// macosJobText returns the text of the macOS job: from its key to the next job
+// key, so that a `- { shard: X }` line of another job is not read.
+func macosJobText(ci []byte) ([]byte, error) {
+	loc := jobStart.FindIndex(ci)
+	if loc == nil {
+		return nil, fmt.Errorf("no job %s in %s", macosJob, workflow)
+	}
+	rest := ci[loc[1]:]
+	if next := jobKey.FindIndex(rest); next != nil {
+		rest = rest[:next[0]]
+	}
+	return rest, nil
+}
+
+// matrixShards reads the shard names of the macOS job's matrix in the workflow
+// text: the lines of the form `- { shard: NAME }` inside that job.
 func matrixShards(ci []byte) ([]string, error) {
+	job, err := macosJobText(ci)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
-	for _, m := range matrixLine.FindAllSubmatch(ci, -1) {
+	for _, m := range matrixLine.FindAllSubmatch(job, -1) {
 		names = append(names, string(m[1]))
 	}
 	if len(names) == 0 {
@@ -149,7 +175,7 @@ func checkMatrix(tbl map[string][]string, matrix []string) error {
 
 // goList lists the packages of the module whose root is dir.
 func goList(dir string) ([]string, error) {
-	cmd := exec.Command("go", "list", "./...")
+	cmd := exec.Command(goBinary, "list", "./...")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

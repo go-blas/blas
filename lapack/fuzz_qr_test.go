@@ -1,6 +1,7 @@
 package lapack_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/go-blas/blas"
@@ -26,6 +27,19 @@ func fuzzQRConfig(t *testing.T, sel uint8) bool {
 }
 
 func dimOf(v int8) int { return int(v) % 40 }
+
+// isFloat32 says whether T is float32, the type in which MaxFloat32 is at the
+// overflow threshold.
+func isFloat32[T float]() bool {
+	x := T(math.MaxFloat32)
+	return math.IsInf(float64(x+x), 0)
+}
+
+// inWindow says whether element e of a column-major matrix with leading
+// dimension ldc is in its m x n window.
+func inWindow(e, m, n, ldc int) bool {
+	return e/ldc < n && e%ldc < m
+}
 
 func fuzzGeqrf[T float](t *testing.T, m8, n8, ldaD, dA, dT int8, flavor uint8, seed uint64, cfg uint8, ims []qimpl[T]) {
 	dflt := fuzzQRConfig(t, cfg)
@@ -140,7 +154,7 @@ func fuzzOrmqr[T float](t *testing.T, sdSel, trSel uint8, m8, n8, k8, ldaD, ldcD
 		pi := plantedIndex(len(a), seed)
 		referenced := len(a) > 0 && pi/lda < k && pi%lda < nq && pi%lda > pi/lda
 		switch {
-		case (fl == 2 || fl == 3) && referenced:
+		case (fl == 2 || (fl == 3 && isFloat32[T]())) && referenced:
 			// Reference LAPACK (dlarfb, dormqr) defines no result for an infinity
 			// or an overflow in a reflector, and every element of C depends on it
 			// (Q = H1...Hk mixes all rows, or all columns, of C). What an
@@ -148,7 +162,7 @@ func fuzzOrmqr[T float](t *testing.T, sdSel, trSel uint8, m8, n8, k8, ldaD, ldcD
 			// nearly equal products, so NaN, +Inf and -Inf, and the sign, depend
 			// on the order of the sums (measured: f4bc486dfea66069, -Inf against
 			// +Inf; with 1e30 for the infinity, -1.49e22 against +7.47e21).
-			// MaxFloat32 is finite, but a product overflows or not by the
+			// In float32 MaxFloat32 is finite, but a product overflows or not by the
 			// rounding of a fused or a separate multiply, so even finite against
 			// non-finite is not defined (measured: 1.03e30 against NaN, corpus
 			// entry overflow-edge-flavor3). Asserted here: both agree on the error, A
@@ -159,17 +173,29 @@ func fuzzOrmqr[T float](t *testing.T, sdSel, trSel uint8, m8, n8, k8, ldaD, ldcD
 			if fl == 2 {
 				nonFiniteSame(t, "c", cs[0], cs[1])
 			}
-			for i := range cs {
-				for j := 0; j < n; j++ {
-					for r := m; r < ldc && j*ldc+r < len(cs[i]); r++ {
-						if j*ldc+r < len(c0) && cs[i][j*ldc+r] != c0[j*ldc+r] {
-							t.Fatalf("%s wrote the padding of C at (%d,%d)", ims[i].name, r, j)
+		default:
+			classSame(t, "c", cs[0], cs[1])
+			// In float64 MaxFloat32 is far from the overflow threshold: with
+			// finite data every element of the result is finite.
+			if fl == 3 && !isFloat32[T]() {
+				for i := range cs {
+					for e, v := range cs[i] {
+						if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+							t.Fatalf("%s: element %d is %v for finite float64 data", ims[i].name, e, v)
 						}
 					}
 				}
 			}
-		default:
-			classSame(t, "c", cs[0], cs[1])
+		}
+	}
+	// Whatever the flavor and the block sizes, only the m x n window of C is
+	// written: the padding rows (ldc > m) and the tail after the last column
+	// (resize appends up to two sentinels there) stay as they were.
+	for i := range cs {
+		for e := range cs[i] {
+			if !inWindow(e, m, n, ldc) && e < len(c0) && cs[i][e] != c0[e] {
+				t.Fatalf("%s wrote outside the window of C at element %d (ldc %d, m %d, n %d)", ims[i].name, e, ldc, m, n)
+			}
 		}
 	}
 	if flavor%5 != 0 || !modest(a0, t0, c0) {
