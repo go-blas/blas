@@ -72,6 +72,16 @@ func TestReconstructEdges(t *testing.T) {
 	}
 }
 
+// A zero never needs the exact path, whatever the scaling.
+func TestZeroTakesTheFastPath(t *testing.T) {
+	var z u256
+	for _, e := range []int{0, -5000, 5000} {
+		if v, ok := z.float64(e); v != 0 || !ok {
+			t.Fatalf("zero * 2^%d = %v, fast path %v", e, v, ok)
+		}
+	}
+}
+
 // Exactly the integers of the symmetric range come back with the right value
 // and sign: +-(M-1)/2 exact, and just across.
 func TestCRTSymmetricRange(t *testing.T) {
