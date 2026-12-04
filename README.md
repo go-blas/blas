@@ -194,6 +194,8 @@ Transpose flags are case-insensitive, as in netlib (`blas.Transpose(n)` is
   a result within the bound, with a committed corpus in `testdata/fuzz`.
 * 100% block coverage, and `internal/cmd/guardmut`, which disables each
   argument guard in turn and requires the tests to fail by an assertion.
+* The macOS `-race` shards (the arm64 host) do not run on pull requests: they
+  run on every push to main, nightly at 03:17 UTC, and on `workflow_dispatch`.
 
 ## Regenerating the assembly
 
