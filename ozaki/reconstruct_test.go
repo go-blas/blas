@@ -479,6 +479,10 @@ func TestCPUBatchRefusesBadArguments(t *testing.T) {
 		"NaN":         func() error { return (CPUBatch{}).Residues(1, 1, 2, []float64{math.NaN(), 0}, bt, ms, res) },
 		"Inf":         func() error { return (CPUBatch{}).Residues(1, 1, 2, a, []float64{0, math.Inf(1)}, ms, res) },
 	}
+	// every length product is zero here, so only the sign check refuses them
+	cases["negative k"] = func() error { return (CPUBatch{}).Residues(0, 0, -1, nil, nil, nil, nil) }
+	cases["negative m"] = func() error { return (CPUBatch{}).Residues(-1, 0, 0, nil, nil, nil, nil) }
+	cases["negative n"] = func() error { return (CPUBatch{}).Residues(0, -1, 0, nil, nil, nil, nil) }
 	for name, f := range cases {
 		if err := f(); !errors.Is(err, ErrArg) {
 			t.Fatalf("%s: err = %v, want ErrArg", name, err)
