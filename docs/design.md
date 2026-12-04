@@ -787,11 +787,26 @@ no part in `Dgemm`, and the pure-Go `CPU` backend is slow by design.
   rows; the test suite shows an entry where it is.
 - Inf and NaN are refused (`ErrNonFinite`); the working storage is computed
   exactly before allocation and refused above `MaxWorkBytes`. The CRT step is
-  Garner's mixed-radix form with `math/big` for the final assembly, which
-  yields the same unique integer as the paper's direct sum.
-- Deferred: transposes and `alpha`/`beta`, a threaded CPU backend, the Metal,
-  Neural Engine and SME backends, the accurate scaling variant ("OS II-accu")
-  and measurements against `Dgemm`.
+  Garner's mixed-radix form in fixed-width (256-bit) arithmetic, with no
+  allocation per entry; it is bit-identical to the arbitrary-precision
+  `math/big` assembly, which stays as the oracle of the tests and as the
+  fallback for entries whose result is subnormal or overflows. It yields the
+  same unique integer as the paper's direct sum.
+- A backend that can compute the residues of all moduli in one submission
+  implements the optional `BatchBackend` (`Residues`); `CPUBatch` is its
+  reference, and `Gemm` returns the same bits through it.
+- The Metal backend exists as the separate module
+  [go-blas/ozakimetal](https://github.com/go-blas/ozakimetal/blob/v0.2.0/README.md)
+  (v0.2.0). Its README reports it measured 46-64x slower than Accelerate at
+  n = 4096, with the host phase dominant (go-blas/ozakimetal#4).
+- The host phases (scaling, operand residues, the pure-Go integer GEMM,
+  accumulation and the reconstruction) run over a bounded worker pool,
+  `Options.Workers` (0 = `GOMAXPROCS`, 1 = serial), each output element or row
+  computed from its own inputs by the serial code: the result is bit-identical
+  for every worker count, asserted against the serial path.
+- Deferred: transposes and `alpha`/`beta`, the Neural Engine and SME backends,
+  the accurate scaling variant ("OS II-accu") and measurements of this package
+  against `Dgemm`.
 
 ## Testing the guards
 
