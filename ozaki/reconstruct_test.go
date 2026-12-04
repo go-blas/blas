@@ -481,9 +481,9 @@ func TestCPUBatchRefusesBadArguments(t *testing.T) {
 		"Inf":         func() error { return (CPUBatch{}).Residues(1, 1, 2, a, []float64{0, math.Inf(1)}, ms, res) },
 	}
 	// every length product is zero here, so only the sign check refuses them
-	cases["negative k"] = func() error { return (CPUBatch{}).Residues(0, 0, -1, nil, nil, nil, nil) }
-	cases["negative m"] = func() error { return (CPUBatch{}).Residues(-1, 0, 0, nil, nil, nil, nil) }
-	cases["negative n"] = func() error { return (CPUBatch{}).Residues(0, -1, 0, nil, nil, nil, nil) }
+	cases["negative k"] = func() error { return (CPUBatch{}).Residues(0, 0, -1, nil, nil, ms, nil) }
+	cases["negative m"] = func() error { return (CPUBatch{}).Residues(-1, 0, 0, nil, nil, ms, nil) }
+	cases["negative n"] = func() error { return (CPUBatch{}).Residues(0, -1, 0, nil, nil, ms, nil) }
 	cases["no modulus"] = func() error { return (CPUBatch{}).Residues(0, 0, 0, nil, nil, nil, nil) }
 	cases["no modulus, huge m*n"] = func() error { return (CPUBatch{}).Residues(4096, 4096, 0, nil, nil, nil, nil) }
 	cases["fraction in a"] = func() error { return (CPUBatch{}).Residues(1, 1, 2, []float64{1.5, 0}, bt, ms, res) }
