@@ -6,7 +6,10 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"slices"
 )
+
+// (The reconstruction of steps 5 and 6 is in reconstruct.go.)
 
 // Errors returned by Gemm; test them with errors.Is.
 var (
@@ -215,26 +218,100 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 		return err
 	}
 
-	// Steps 3 and 4: for each modulus the residues, the chunked integer
-	// products and their reduction.
+	// Steps 3 and 4: for each modulus the residues of A'B', by the backend
+	// in one call when it is a BatchBackend, else by chunked integer GEMMs.
 	mn := m * n
 	res := make([]uint16, s*mn)
+	if bb, ok := be.(BatchBackend); ok {
+		if err := bb.Residues(m, n, k, ap, bp, slices.Clone(pl.ms), res); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
+		}
+		// A device's answer is not trusted: an unreduced residue would be
+		// reconstructed into a silently wrong value.
+		if err := checkResidues(res, pl.ms, mn); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
+		}
+	} else if err := residuesViaMatMul(be, m, n, k, ap, bp, pl.ms, res); err != nil {
+		return err
+	}
+
+	// Steps 5 and 6: Garner's reconstruction, the inverse scaling and the one
+	// rounding.
+	reconstruct(pl, res, mu, nu, m, n, c, ldc)
+	return nil
+}
+
+// checkResidues refuses a residue plane t holding a value not below ms[t].
+func checkResidues(res []uint16, ms []int64, mn int) error {
+	for t, mod := range ms {
+		for i, r := range res[t*mn : (t+1)*mn] {
+			if int64(r) >= mod {
+				return fmt.Errorf("residue %d at entry %d is not below modulus %d", r, i, mod)
+			}
+		}
+	}
+	return nil
+}
+
+// checkBatchArgs validates the arguments of CPUBatch.Residues, which is
+// exported: sizes, moduli in 2..2^16, finite operands.
+func checkBatchArgs(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	if m < 0 || n < 0 || k < 0 {
+		return fmt.Errorf("%w: negative dimension m=%d n=%d k=%d", ErrArg, m, n, k)
+	}
+	need := func(x, y int) (int, bool) {
+		hi, lo := bits.Mul64(uint64(x), uint64(y))
+		return int(lo), hi == 0 && lo <= math.MaxInt
+	}
+	mk, ok1 := need(m, k)
+	nk, ok2 := need(n, k)
+	mn, ok3 := need(m, n)
+	tot, ok4 := need(mn, len(ms))
+	if !(ok1 && ok2 && ok3 && ok4) || len(a) != mk || len(bt) != nk || len(res) != tot {
+		return fmt.Errorf("%w: lengths a=%d bt=%d res=%d do not match m=%d n=%d k=%d and %d moduli", ErrArg, len(a), len(bt), len(res), m, n, k, len(ms))
+	}
+	// With at least one modulus, len(res) >= m*n: every buffer of
+	// residuesViaMatMul (2mk + 2nk + 12mn bytes) is then bounded by 7 times
+	// the slices the caller already holds, and nothing is allocated before
+	// this function has returned nil.
+	if len(ms) < 1 {
+		return fmt.Errorf("%w: no modulus", ErrArg)
+	}
+	for _, mod := range ms {
+		if mod < 2 || mod > 1<<16 {
+			return fmt.Errorf("%w: modulus %d outside 2..65536", ErrArg, mod)
+		}
+	}
+	for _, v := range [2][]float64{a, bt} {
+		for _, x := range v {
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return fmt.Errorf("%w: non-finite operand", ErrArg)
+			}
+			if x != math.Trunc(x) {
+				return fmt.Errorf("%w: operand %v is not an integer", ErrArg, x)
+			}
+		}
+	}
+	return nil
+}
+
+// residuesViaMatMul fills res (s planes of m*n, plane t holding (A'B')_ij mod
+// ms[t] at i*n+j) from the scaled row-major matrices ap (m x k) and bp (n x k,
+// B transposed), one modulus at a time: the residues of both operands, the
+// chunked integer products of the backend, their sum in int64 and its
+// reduction.
+func residuesViaMatMul(be Backend, m, n, k int, ap, bp []float64, ms []int64, res []uint16) error {
+	mn := m * n
 	ar := make([]int16, m*k)
 	bt := make([]int16, n*k)
 	cbuf := make([]int32, mn)
 	acc := make([]int64, mn)
-	p2 := make([]int64, pl.h+1)
-	for t, mod := range pl.ms {
-		p2[0] = 1 % mod
-		for e := 1; e < len(p2); e++ {
-			p2[e] = p2[e-1] * 2 % mod
-		}
-		for i, x := range ap {
-			ar[i] = residue(x, mod, p2)
-		}
-		for i, x := range bp {
-			bt[i] = residue(x, mod, p2)
-		}
+	var p2 []int64
+	top := maxExp(ap, bp)
+	for t, mod := range ms {
+		p2 = pow2Table(p2, top, mod)
+		reduceInto(ar, ap, mod, p2)
+		reduceInto(bt, bp, mod, p2)
 		rho := mod / 2
 		kc := int(min(be.Lambda()/(rho*rho), maxK))
 		if kc < 1 {
@@ -247,9 +324,7 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 			if err := be.MatMul(m, n, kk, ar[h0:], k, bt[h0:], k, cbuf, n); err != nil {
 				return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
 			}
-			for i, v := range cbuf {
-				acc[i] += int64(v)
-			}
+			addInto(acc, cbuf)
 		}
 		for i, v := range acc {
 			r := v % mod
@@ -259,37 +334,45 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 			res[t*mn+i] = uint16(r)
 		}
 	}
+	return nil
+}
 
-	// Steps 5 and 6: Garner's reconstruction, the inverse scaling and the one
-	// rounding.
-	v := make([]int64, s)
-	x := new(big.Int)
-	vb := new(big.Int)
-	f := new(big.Float)
-	for i := 0; i < m; i++ {
-		for j := 0; j < n; j++ {
-			idx := i*n + j
-			for t, mod := range pl.ms {
-				w := int64(res[t*mn+idx])
-				for u := 0; u < t; u++ {
-					w = ((w-v[u])%mod + mod) % mod * pl.inv[t][u] % mod
-				}
-				v[t] = w
-			}
-			x.SetInt64(v[s-1])
-			for t := s - 2; t >= 0; t-- {
-				x.Mul(x, pl.mbig[t])
-				x.Add(x, vb.SetInt64(v[t]))
-			}
-			if x.Cmp(pl.half) > 0 {
-				x.Sub(x, pl.prod)
-			}
-			f.SetPrec(0).SetInt(x)
-			f.SetMantExp(f, -mu[i]-nu[j])
-			c[i+j*ldc], _ = f.Float64()
+// maxExp is the binary exponent of the largest magnitude of the two integer
+// matrices (the table of powers of two needs entries up to it).
+func maxExp(a, b []float64) int {
+	amax := 0.0
+	for _, v := range [2][]float64{a, b} {
+		for _, x := range v {
+			amax = math.Max(amax, math.Abs(x))
 		}
 	}
-	return nil
+	_, e := math.Frexp(amax)
+	return e
+}
+
+// pow2Table returns p2[e] = 2^e mod mod for 0 <= e <= top, reusing buf.
+func pow2Table(buf []int64, top int, mod int64) []int64 {
+	buf = buf[:0]
+	p := 1 % mod
+	for e := 0; e <= top; e++ {
+		buf = append(buf, p)
+		p = p * 2 % mod
+	}
+	return buf
+}
+
+// reduceInto sets dst[i] to the symmetric residue of src[i] modulo mod.
+func reduceInto(dst []int16, src []float64, mod int64, p2 []int64) {
+	for i, x := range src {
+		dst[i] = residue(x, mod, p2)
+	}
+}
+
+// addInto adds the chunk product src to the int64 accumulator acc.
+func addInto(acc []int64, src []int32) {
+	for i, v := range src {
+		acc[i] += int64(v)
+	}
 }
 
 // scaleRows scales and truncates the rows of a rows x k matrix given by get,

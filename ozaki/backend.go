@@ -29,6 +29,44 @@ type Backend interface {
 	MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error
 }
 
+// BatchBackend is an optional extension of Backend, found by type assertion:
+// a device that can do the residue reductions and the integer GEMMs of ALL
+// moduli in one submission, from the scaled integer matrices uploaded once,
+// instead of one Backend.MatMul round trip per modulus and chunk.
+//
+// Residues receives the scaled operands as integer-valued float64 (exact:
+// every entry is below 2^ScaleBits in absolute value): a is A' (m x k,
+// row-major) and bt is B' transposed (n x k, row-major), and the pairwise
+// coprime moduli ms (each at most 2^InputBits). For every modulus index t and
+// every 0 <= i < m, 0 <= j < n it must set
+//
+//	res[t*m*n + i*n + j] = (sum over h of a[i*k+h] * bt[j*k+h]) mod ms[t]
+//
+// in [0, ms[t]), the sum being the EXACT integer. res has length len(ms)*m*n.
+// A returned error stops Gemm, which wraps it in ErrBackend. The method
+// must not retain its arguments. Gemm called with a BatchBackend returns
+// exactly the bits it returns with the plain Backend (the rest of the scheme is
+// shared), provided the residues are right.
+type BatchBackend interface {
+	Backend
+	Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error
+}
+
+// CPUBatch is CPU as a BatchBackend: the reference implementation of the
+// batch interface, computing the residues with the chunked CPU MatMul.
+type CPUBatch struct{ CPU }
+
+// Name implements Backend.
+func (CPUBatch) Name() string { return "cpu-int32-batch" }
+
+// Residues implements BatchBackend.
+func (c CPUBatch) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	if err := checkBatchArgs(m, n, k, a, bt, ms, res); err != nil {
+		return err
+	}
+	return residuesViaMatMul(c.CPU, m, n, k, a, bt, ms, res)
+}
+
 // CPU is the pure-Go backend with int32 accumulation (Lambda = 2^31-1) on
 // 8-bit residues. It is the reference: simple loops, no tricks.
 type CPU struct{}
