@@ -310,3 +310,140 @@ func BenchmarkParallelVsSerial(b *testing.B) {
 		})
 	}
 }
+
+func TestResolveWorkers(t *testing.T) {
+	if got, want := resolveWorkers(0), runtime.GOMAXPROCS(0); got != want {
+		t.Fatalf("resolveWorkers(0) = %d, want GOMAXPROCS %d", got, want)
+	}
+	for _, w := range []int{1, 3, 17} {
+		if got := resolveWorkers(w); got != w {
+			t.Fatalf("resolveWorkers(%d) = %d", w, got)
+		}
+	}
+	var o *Options
+	if o.workers() != 0 || (&Options{Workers: 5}).workers() != 5 {
+		t.Fatal("Options.workers")
+	}
+}
+
+// coverage runs parallelFor and returns how many times each index was visited
+// and how many ranges were handed out; it fails instead of hanging.
+func coverage(t *testing.T, workers, n int, work int64) ([]int32, int64) {
+	t.Helper()
+	seen := make([]int32, max(n, 0))
+	var ranges atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		parallelFor(workers, n, work, func(lo, hi int) {
+			ranges.Add(1)
+			for i := lo; i < hi; i++ {
+				atomic.AddInt32(&seen[i], 1)
+			}
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("parallelFor(%d, %d, %d) does not return", workers, n, work)
+	}
+	return seen, ranges.Load()
+}
+
+func TestParallelForRanges(t *testing.T) {
+	for _, n := range []int{0, -3} {
+		if _, r := coverage(t, 4, n, 1<<40); r != 0 {
+			t.Fatalf("n=%d: %d ranges, want none", n, r)
+		}
+	}
+	// below the work threshold, or with one worker: one range on the caller.
+	for _, c := range []struct {
+		workers int
+		work    int64
+	}{{8, minParallelWork - 1}, {1, 1 << 40}, {0, 1 << 40}} {
+		seen, r := coverage(t, c.workers, 1000, c.work)
+		if r != 1 || seen[0] != 1 || seen[999] != 1 {
+			t.Fatalf("%+v: %d ranges, want 1", c, r)
+		}
+	}
+	// at the threshold with several workers: several ranges, each index once.
+	for _, n := range []int{2, 7, 1000, 1001} {
+		seen, r := coverage(t, 4, n, minParallelWork)
+		if r < 2 {
+			t.Fatalf("n=%d: %d ranges, want several", n, r)
+		}
+		for i, v := range seen {
+			if v != 1 {
+				t.Fatalf("n=%d: index %d visited %d times", n, i, v)
+			}
+		}
+	}
+	// more workers than rows.
+	if seen, _ := coverage(t, 64, 3, minParallelWork); seen[0] != 1 || seen[1] != 1 || seen[2] != 1 {
+		t.Fatalf("workers > n: %v", seen)
+	}
+}
+
+// TestSmallInputsStaySerial: the guards of the phases are an allocation cost
+// observable from outside: below the threshold, or with one worker, the
+// parallel entry points allocate exactly what the serial code does.
+func TestSmallInputsStaySerial(t *testing.T) {
+	pl := newPlan(8, DefaultModuli)
+	const rows, k = 8, 8
+	a := colMajor(rows, k, rows, gen(newRand(21), 0))
+	get := func(i, h int) float64 { return a[i+h*rows] }
+	serialScale := testing.AllocsPerRun(5, func() { scaleRows(rows, k, pl.h, get) })
+	scale := func(w int) float64 {
+		return testing.AllocsPerRun(5, func() { scaleRowsPar(w, rows, k, pl.h, get) })
+	}
+	const m, n = 8, 8
+	res := make([]uint16, DefaultModuli*m*n)
+	mu, nu := make([]int, m), make([]int, n)
+	c := make([]float64, m*n)
+	serialRec := testing.AllocsPerRun(5, func() { reconstruct(pl, res, mu, nu, m, n, c, m) })
+	rec := func(w int) float64 {
+		return testing.AllocsPerRun(5, func() { reconstructPar(w, pl, res, mu, nu, m, n, c, m) })
+	}
+	// default threshold, many workers: serial.
+	if got := scale(8); got != serialScale {
+		t.Fatalf("scaleRowsPar small: %v allocs, serial %v", got, serialScale)
+	}
+	if got := rec(8); got != serialRec {
+		t.Fatalf("reconstructPar small: %v allocs, serial %v", got, serialRec)
+	}
+	// threshold 0: the parallel code is used with 2 workers, not with 1.
+	forceParallel(t)
+	if got := scale(1); got != serialScale {
+		t.Fatalf("scaleRowsPar one worker: %v allocs, serial %v", got, serialScale)
+	}
+	if got := rec(1); got != serialRec {
+		t.Fatalf("reconstructPar one worker: %v allocs, serial %v", got, serialRec)
+	}
+	if got := scale(2); got == serialScale {
+		t.Fatalf("scaleRowsPar with 2 workers took the serial path (%v allocs)", got)
+	}
+	if got := rec(2); got == serialRec {
+		t.Fatalf("reconstructPar with 2 workers took the serial path (%v allocs)", got)
+	}
+}
+
+// TestScaleRowsParError: the parallel scaling returns ErrNonFinite and no
+// data, and stops reading once a row has failed.
+func TestScaleRowsParError(t *testing.T) {
+	forceParallel(t)
+	pl := newPlan(8, DefaultModuli)
+	const rows, k = 2000, 50
+	a := colMajor(rows, k, rows, gen(newRand(22), 0))
+	a[0] = math.NaN()
+	var reads atomic.Int64
+	mu, out, err := scaleRowsPar(4, rows, k, pl.h, func(i, h int) float64 {
+		reads.Add(1)
+		return a[i+h*rows]
+	})
+	if !errors.Is(err, ErrNonFinite) || mu != nil || out != nil {
+		t.Fatalf("err=%v mu=%v out=%v", err, mu != nil, out != nil)
+	}
+	if got := reads.Load(); got > rows*k/2 {
+		t.Fatalf("%d of %d entries read after the first row failed", got, rows*k)
+	}
+}
