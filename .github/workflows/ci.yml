@@ -91,11 +91,17 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { shard: lapack, only: github.com/go-blas/blas/lapack }
-          - { shard: ref,    only: github.com/go-blas/blas/internal/ref }
-          # rest: every package that is neither of the two above, computed
-          # (a package added later joins this shard, never none).
-          - { shard: rest,   only: "" }
+          # Which packages each shard runs is the table of
+          # internal/cmd/shards, the only place that says: it fails every
+          # shard when a package is in no shard or in two.
+          - { shard: lapack }
+          - { shard: ref }
+          - { shard: rest }
+    # lapack alone took 1598 s (26m38s) on the last green run, 89 % of the
+    # 30 minutes `go test` had; the job itself had no limit but GitHub's 6 h.
+    # 45 minutes for `go test`, 60 for the job (checkout, setup, build and
+    # the artifact upload around it).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -114,17 +120,11 @@ jobs:
         if: matrix.shard == 'rest'
       - name: Test shard + coverage profile
         shell: bash
-        env:
-          ONLY: ${{ matrix.only }}
         run: |
           COVERPKG=$(go list ./... | paste -sd, -)
-          if [ -n "$ONLY" ]; then
-            PKGS="$ONLY"
-          else
-            PKGS=$(go list -f '{{if or (eq .ImportPath "github.com/go-blas/blas/lapack") (eq .ImportPath "github.com/go-blas/blas/internal/ref")}}{{else}}{{.ImportPath}}{{end}}' ./...)
-          fi
+          PKGS=$(cd internal/cmd && go run ./shards -shard ${{ matrix.shard }})
           echo "packages: $PKGS"
-          go test -race -timeout 30m -coverpkg="$COVERPKG" -coverprofile=cover-${{ matrix.shard }}.out $PKGS
+          go test -race -timeout 45m -coverpkg="$COVERPKG" -coverprofile=cover-${{ matrix.shard }}.out $PKGS
       - uses: actions/upload-artifact@v7
         with:
           name: cover-${{ matrix.shard }}
