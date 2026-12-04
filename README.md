@@ -156,7 +156,12 @@ GEMM is a `Backend` interface carrying its accumulator bound (`Lambda`: 2^31-1
 for int32, 2^24 for a float32 accumulator); the scheme cuts K into chunks
 whenever K times the squared residue radius would exceed it. `ozaki.CPU{}` (pure
 Go, int32) is the first backend; `CPU16` (16-bit residues) and `CPUFP32` (a
-float32-accumulator model) test the other paths. Inf and NaN are refused
+float32-accumulator model) test the other paths. A backend that can do the
+residues of all moduli in one submission (a GPU, from the scaled matrices
+uploaded once) implements the optional `BatchBackend` (`Residues`); `CPUBatch`
+is its reference, and `Gemm` returns the same bits through it. The CRT
+reconstruction is fixed-width (no allocation per entry) and bit-identical to the
+arbitrary-precision one. Inf and NaN are refused
 (`ErrNonFinite`); sizes are bounded before any allocation.
 
 The contract is an **error bound**, derived in the package documentation and

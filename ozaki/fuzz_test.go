@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+// FuzzReconstruct drives the fixed-width reconstruction with arbitrary
+// residues: the first bytes choose the input width and the number of moduli,
+// then two bytes per modulus (reduced into [0, m_t)) and a signed 16-bit
+// scaling exponent (in eighths of a bit, so up to 2^+-4096). The result must
+// have the bits of the arbitrary-precision oracle.
+func FuzzReconstruct(f *testing.F) {
+	f.Add([]byte{0, 14, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 0x80, 0})
+	f.Add([]byte{1, 14, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0xf0, 0xe0})
+	f.Add([]byte{0, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) < 2 {
+			return
+		}
+		bw := 8
+		if data[0]&1 == 1 {
+			bw = 16
+		}
+		s := 2 + int(data[1])%(MaxModuli(bw)-1)
+		raw := data[2:]
+		pl := newPlan(bw, s)
+		r := make([]uint16, s)
+		for i, m := range pl.ms {
+			if len(raw) >= 2 {
+				r[i] = uint16(uint64(binary.LittleEndian.Uint16(raw)) % uint64(m))
+				raw = raw[2:]
+			}
+		}
+		e := 0
+		if len(raw) >= 2 {
+			e = int(int16(binary.LittleEndian.Uint16(raw))) / 8
+		}
+		sameBits(t, pl, newFixedPlan(pl), r, e, "fuzz")
+	})
+}
+
 // FuzzGemm drives the public entry point with arbitrary bytes: the first
 // bytes choose the shape (at most 5 x 5 x 6), the number of moduli, a leading
 // dimension padding and the backend; the rest are the raw bits of the
