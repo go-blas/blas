@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"slices"
 )
 
 // (The reconstruction of steps 5 and 6 is in reconstruct.go.)
@@ -222,7 +223,12 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 	mn := m * n
 	res := make([]uint16, s*mn)
 	if bb, ok := be.(BatchBackend); ok {
-		if err := bb.Residues(m, n, k, ap, bp, pl.ms, res); err != nil {
+		if err := bb.Residues(m, n, k, ap, bp, slices.Clone(pl.ms), res); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
+		}
+		// A device's answer is not trusted: an unreduced residue would be
+		// reconstructed into a silently wrong value.
+		if err := checkResidues(res, pl.ms, mn); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrBackend, be.Name(), err)
 		}
 	} else if err := residuesViaMatMul(be, m, n, k, ap, bp, pl.ms, res); err != nil {
@@ -232,6 +238,50 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 	// Steps 5 and 6: Garner's reconstruction, the inverse scaling and the one
 	// rounding.
 	reconstruct(pl, res, mu, nu, m, n, c, ldc)
+	return nil
+}
+
+// checkResidues refuses a residue plane t holding a value not below ms[t].
+func checkResidues(res []uint16, ms []int64, mn int) error {
+	for t, mod := range ms {
+		for i, r := range res[t*mn : (t+1)*mn] {
+			if int64(r) >= mod {
+				return fmt.Errorf("residue %d at entry %d is not below modulus %d", r, i, mod)
+			}
+		}
+	}
+	return nil
+}
+
+// checkBatchArgs validates the arguments of CPUBatch.Residues, which is
+// exported: sizes, moduli in 2..2^16, finite operands.
+func checkBatchArgs(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	if m < 0 || n < 0 || k < 0 {
+		return fmt.Errorf("%w: negative dimension m=%d n=%d k=%d", ErrArg, m, n, k)
+	}
+	need := func(x, y int) (int, bool) {
+		hi, lo := bits.Mul64(uint64(x), uint64(y))
+		return int(lo), hi == 0 && lo <= math.MaxInt
+	}
+	mk, ok1 := need(m, k)
+	nk, ok2 := need(n, k)
+	mn, ok3 := need(m, n)
+	tot, ok4 := need(mn, len(ms))
+	if !(ok1 && ok2 && ok3 && ok4) || len(a) != mk || len(bt) != nk || len(res) != tot {
+		return fmt.Errorf("%w: lengths a=%d bt=%d res=%d do not match m=%d n=%d k=%d and %d moduli", ErrArg, len(a), len(bt), len(res), m, n, k, len(ms))
+	}
+	for _, mod := range ms {
+		if mod < 2 || mod > 1<<16 {
+			return fmt.Errorf("%w: modulus %d outside 2..65536", ErrArg, mod)
+		}
+	}
+	for _, v := range [2][]float64{a, bt} {
+		for _, x := range v {
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return fmt.Errorf("%w: non-finite operand", ErrArg)
+			}
+		}
+	}
 	return nil
 }
 

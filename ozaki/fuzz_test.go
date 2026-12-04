@@ -62,7 +62,13 @@ func FuzzGemm(f *testing.F) {
 		s := 2 + int(data[3]%23)
 		pad := int(data[4] % 3)
 		var be Backend = CPU{}
-		switch data[5] % 3 {
+		lying := false
+		switch data[5] % 5 {
+		case 3:
+			be = CPUBatch{}
+		case 4:
+			lying = true
+			be = liar{fill: func(ms []int64, res []uint16) { res[len(res)-1] = 65535 }}
 		case 1:
 			be = CPUFP32{}
 		case 2:
@@ -104,11 +110,20 @@ func FuzzGemm(f *testing.F) {
 			}
 			return
 		}
+		if m == 0 || n == 0 {
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			return
+		}
+		if lying {
+			if !errors.Is(err, ErrBackend) {
+				t.Fatalf("a lying batch backend: err = %v, want ErrBackend", err)
+			}
+			return
+		}
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
-		}
-		if m == 0 || n == 0 {
-			return
 		}
 		// The test's own float64 norms need squares in range: check the
 		// bound only when no operand is beyond 2^+-300.

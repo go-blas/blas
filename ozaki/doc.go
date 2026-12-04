@@ -98,6 +98,22 @@
 // [CPUBatch] is the CPU reference; Gemm returns the same bits through it as
 // through plain [CPU].
 //
+// What a device must handle. The scaled integers have absolute value below
+// 2^h with h = ScaleBits: up to 91 for 24 moduli of 8 bits and 127 for 16
+// moduli of 16 bits. They fit neither int64 nor an int32 hi/lo pair, so they
+// are passed as integer-valued float64 (exact: at most 53 significant bits,
+// scaled by a power of two). A stage-C kernel must reduce each entry modulo
+// m_t from its float64 mantissa and exponent (as Gemm does), not through a
+// 64-bit integer. Every residue returned must be below its modulus: Gemm
+// checks all s*m*n of them and refuses the call with ErrBackend otherwise, and
+// it hands the backend a private copy of the moduli.
+//
+// Of the Backend methods, only Name is used on the batch path: MatMul, Lambda
+// and InputBits are not called by Gemm for the products (InputBits and Lambda
+// still select the moduli table and are validated). The chunking of K is the
+// device's business. Options.MaxWorkBytes bounds the host storage only; the
+// memory a device allocates is its own and is not bounded by it.
+//
 // # Non-finite input, zeros, subnormals
 //
 // Gemm refuses an A or B holding Inf or NaN with ErrNonFinite (it does not

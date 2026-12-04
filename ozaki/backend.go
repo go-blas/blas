@@ -61,6 +61,9 @@ func (CPUBatch) Name() string { return "cpu-int32-batch" }
 
 // Residues implements BatchBackend.
 func (c CPUBatch) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	if err := checkBatchArgs(m, n, k, a, bt, ms, res); err != nil {
+		return err
+	}
 	return residuesViaMatMul(c.CPU, m, n, k, a, bt, ms, res)
 }
 

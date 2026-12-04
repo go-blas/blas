@@ -72,6 +72,16 @@ func TestReconstructEdges(t *testing.T) {
 	}
 }
 
+// The widest scaled integers, quoted in the package documentation.
+func TestScaleBitsMaxima(t *testing.T) {
+	if h, _ := ScaleBits(&Options{Moduli: 24}); h != 91 {
+		t.Fatalf("24 moduli of 8 bits: h = %d, documented 91", h)
+	}
+	if h, _ := ScaleBits(&Options{Moduli: 16, Backend: CPU16{}}); h != 127 {
+		t.Fatalf("16 moduli of 16 bits: h = %d, documented 127", h)
+	}
+}
+
 // A zero never needs the exact path, whatever the scaling.
 func TestZeroTakesTheFastPath(t *testing.T) {
 	var z u256
@@ -349,6 +359,130 @@ func TestBatchBackendEqualsPlainBackend(t *testing.T) {
 	}
 	if (CPUBatch{}).Name() == (CPU{}).Name() {
 		t.Fatal("CPUBatch must have its own name")
+	}
+}
+
+// exact16 is exactBatch with 16-bit inputs.
+type exact16 struct{ *exactBatch }
+
+func (exact16) InputBits() int { return 16 }
+
+func TestBatchBackendEqualsPlainBackend16(t *testing.T) {
+	rng := newRand(5)
+	for _, s := range []int{2, 9, 16} {
+		const m, n, k = 4, 3, 30
+		a := make([]float64, m*k)
+		b := make([]float64, k*n)
+		for i := range a {
+			a[i] = rng.NormFloat64() * math.Ldexp(1, rng.IntN(20)-10)
+		}
+		for i := range b {
+			b[i] = rng.NormFloat64()
+		}
+		run := func(be Backend) []float64 {
+			c := make([]float64, m*n)
+			if err := Gemm(m, n, k, a, m, b, k, c, m, &Options{Moduli: s, Backend: be}); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		plain := run(CPU16{})
+		got := run(exact16{&exactBatch{}})
+		for i := range plain {
+			if math.Float64bits(got[i]) != math.Float64bits(plain[i]) {
+				t.Fatalf("s=%d: entry %d is %v, plain 16-bit backend %v", s, i, got[i], plain[i])
+			}
+		}
+	}
+}
+
+// liar is a BatchBackend whose answer is chosen by the test.
+type liar struct {
+	CPU
+	fill func(ms []int64, res []uint16)
+}
+
+func (l liar) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	l.fill(ms, res)
+	return nil
+}
+
+func TestBatchBackendLiesAreRefused(t *testing.T) {
+	a, b := []float64{3, 1}, []float64{1, 2}
+	for name, fill := range map[string]func([]int64, []uint16){
+		"one bad residue": func(ms []int64, res []uint16) { res[0] = 65535 },
+		"all 65535": func(ms []int64, res []uint16) {
+			for i := range res {
+				res[i] = 65535
+			}
+		},
+		"residue equal to the modulus": func(ms []int64, res []uint16) { res[len(res)-1] = uint16(ms[len(ms)-1]) },
+	} {
+		c := []float64{7}
+		err := Gemm(1, 1, 2, a, 1, b, 2, c, 1, &Options{Backend: liar{fill: fill}})
+		if !errors.Is(err, ErrBackend) {
+			t.Fatalf("%s: err = %v, want ErrBackend", name, err)
+		}
+		if c[0] != 7 {
+			t.Fatalf("%s: C written on error", name)
+		}
+	}
+}
+
+// A backend that scribbles on the moduli it is handed cannot corrupt the
+// reconstruction.
+func TestBatchBackendCannotCorruptModuli(t *testing.T) {
+	a, b := []float64{3, 1, 2, 5}, []float64{1, 2, 4, 1}
+	want := make([]float64, 4)
+	if err := Gemm(2, 2, 2, a, 2, b, 2, want, 2, &Options{Backend: CPUBatch{}}); err != nil {
+		t.Fatal(err)
+	}
+	eb := &exactBatch{}
+	scribble := scribbler{eb}
+	got := make([]float64, 4)
+	if err := Gemm(2, 2, 2, a, 2, b, 2, got, 2, &Options{Backend: scribble}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("entry %d: %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+type scribbler struct{ *exactBatch }
+
+func (s scribbler) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error {
+	err := s.exactBatch.Residues(m, n, k, a, bt, ms, res)
+	for i := range ms {
+		ms[i] = 3
+	}
+	return err
+}
+
+func TestCPUBatchRefusesBadArguments(t *testing.T) {
+	ok := func() ([]float64, []float64, []int64, []uint16) {
+		return make([]float64, 2), make([]float64, 2), []int64{251, 253}, make([]uint16, 2)
+	}
+	a, bt, ms, res := ok()
+	if err := (CPUBatch{}).Residues(1, 1, 2, a, bt, ms, res); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func() error{
+		"negative":    func() error { return (CPUBatch{}).Residues(-1, 1, 2, a, bt, ms, res) },
+		"short res":   func() error { return (CPUBatch{}).Residues(1, 1, 2, a, bt, ms, res[:1]) },
+		"short a":     func() error { return (CPUBatch{}).Residues(1, 1, 2, a[:1], bt, ms, res) },
+		"overflow":    func() error { return (CPUBatch{}).Residues(math.MaxInt, math.MaxInt, 2, a, bt, ms, res) },
+		"modulus 1":   func() error { return (CPUBatch{}).Residues(1, 1, 2, a, bt, []int64{1, 253}, res) },
+		"modulus 0":   func() error { return (CPUBatch{}).Residues(1, 1, 2, a, bt, []int64{0, 253}, res) },
+		"modulus big": func() error { return (CPUBatch{}).Residues(1, 1, 2, a, bt, []int64{251, 70000}, res) },
+		"NaN":         func() error { return (CPUBatch{}).Residues(1, 1, 2, []float64{math.NaN(), 0}, bt, ms, res) },
+		"Inf":         func() error { return (CPUBatch{}).Residues(1, 1, 2, a, []float64{0, math.Inf(1)}, ms, res) },
+	}
+	for name, f := range cases {
+		if err := f(); !errors.Is(err, ErrArg) {
+			t.Fatalf("%s: err = %v, want ErrArg", name, err)
+		}
 	}
 }
 
