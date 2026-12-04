@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"runtime"
 	"testing"
 )
 
@@ -483,10 +484,39 @@ func TestCPUBatchRefusesBadArguments(t *testing.T) {
 	cases["negative k"] = func() error { return (CPUBatch{}).Residues(0, 0, -1, nil, nil, nil, nil) }
 	cases["negative m"] = func() error { return (CPUBatch{}).Residues(-1, 0, 0, nil, nil, nil, nil) }
 	cases["negative n"] = func() error { return (CPUBatch{}).Residues(0, -1, 0, nil, nil, nil, nil) }
+	cases["no modulus"] = func() error { return (CPUBatch{}).Residues(0, 0, 0, nil, nil, nil, nil) }
+	cases["no modulus, huge m*n"] = func() error { return (CPUBatch{}).Residues(4096, 4096, 0, nil, nil, nil, nil) }
+	cases["fraction in a"] = func() error { return (CPUBatch{}).Residues(1, 1, 2, []float64{1.5, 0}, bt, ms, res) }
+	cases["fraction in bt"] = func() error { return (CPUBatch{}).Residues(1, 1, 2, a, []float64{0, -0.25}, ms, res) }
 	for name, f := range cases {
-		if err := f(); !errors.Is(err, ErrArg) {
+		// a panic is a failed assertion here, not a crash of the suite
+		err := func() (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: panicked: %v", name, r)
+					err = ErrArg
+				}
+			}()
+			return f()
+		}()
+		if !errors.Is(err, ErrArg) {
 			t.Fatalf("%s: err = %v, want ErrArg", name, err)
 		}
+	}
+}
+
+// A refused call allocates nothing proportional to the dimensions it was given.
+func TestCPUBatchRefusalDoesNotAllocateBuffers(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err1 := (CPUBatch{}).Residues(1<<20, 1<<20, 0, nil, nil, nil, nil)
+	err2 := (CPUBatch{}).Residues(1<<20, 1<<20, 3, nil, nil, []int64{251}, nil)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err1, ErrArg) || !errors.Is(err2, ErrArg) {
+		t.Fatalf("errors %v, %v: want ErrArg", err1, err2)
+	}
+	if d := after.TotalAlloc - before.TotalAlloc; d > 1<<20 {
+		t.Fatalf("refusing allocated %d bytes", d)
 	}
 }
 

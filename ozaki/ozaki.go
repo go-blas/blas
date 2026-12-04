@@ -270,6 +270,13 @@ func checkBatchArgs(m, n, k int, a, bt []float64, ms []int64, res []uint16) erro
 	if !(ok1 && ok2 && ok3 && ok4) || len(a) != mk || len(bt) != nk || len(res) != tot {
 		return fmt.Errorf("%w: lengths a=%d bt=%d res=%d do not match m=%d n=%d k=%d and %d moduli", ErrArg, len(a), len(bt), len(res), m, n, k, len(ms))
 	}
+	// With at least one modulus, len(res) >= m*n: every buffer of
+	// residuesViaMatMul (2mk + 2nk + 12mn bytes) is then bounded by 7 times
+	// the slices the caller already holds, and nothing is allocated before
+	// this function has returned nil.
+	if len(ms) < 1 {
+		return fmt.Errorf("%w: no modulus", ErrArg)
+	}
 	for _, mod := range ms {
 		if mod < 2 || mod > 1<<16 {
 			return fmt.Errorf("%w: modulus %d outside 2..65536", ErrArg, mod)
@@ -279,6 +286,9 @@ func checkBatchArgs(m, n, k int, a, bt []float64, ms []int64, res []uint16) erro
 		for _, x := range v {
 			if math.IsNaN(x) || math.IsInf(x, 0) {
 				return fmt.Errorf("%w: non-finite operand", ErrArg)
+			}
+			if x != math.Trunc(x) {
+				return fmt.Errorf("%w: operand %v is not an integer", ErrArg, x)
 			}
 		}
 	}
