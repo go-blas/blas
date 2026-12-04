@@ -108,23 +108,17 @@ func findRoot(gomod func() (string, error)) (string, error) {
 // macosJob is the key of the workflow job whose matrix names the shards.
 const macosJob = "test-macos"
 
-var (
-	jobStart = regexp.MustCompile(`(?m)^  ` + macosJob + `:[ \t]*$`)
-	jobKey   = regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:`)
-)
+// jobBody captures the text of the macOS job: from its key to the next job key
+// (two-space indent) or the end of the file.
+var jobBody = regexp.MustCompile(`(?ms)^  ` + macosJob + `:[ \t]*$(.*?)(?:^  [A-Za-z0-9_-]+:|\z)`)
 
-// macosJobText returns the text of the macOS job: from its key to the next job
-// key, so that a `- { shard: X }` line of another job is not read.
+// macosJobText returns the text of the macOS job, so that a `- { shard: X }`
+// line of another job is not read.
 func macosJobText(ci []byte) ([]byte, error) {
-	loc := jobStart.FindIndex(ci)
-	if loc == nil {
-		return nil, fmt.Errorf("no job %s in %s", macosJob, workflow)
+	for _, m := range jobBody.FindAllSubmatch(ci, 1) {
+		return m[1], nil
 	}
-	rest := ci[loc[1]:]
-	if next := jobKey.FindIndex(rest); next != nil {
-		rest = rest[:next[0]]
-	}
-	return rest, nil
+	return nil, fmt.Errorf("no job %s in %s", macosJob, workflow)
 }
 
 // matrixShards reads the shard names of the macOS job's matrix in the workflow
