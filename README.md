@@ -167,9 +167,11 @@ arbitrary-precision one. Inf and NaN are refused
 The **host phases run on all cores**: scaling, the residues of the operands, the
 pure-Go integer GEMM, the accumulation and the CRT reconstruction are split into
 disjoint row or index ranges over a bounded worker pool (`Options.Workers`: 0 =
-`GOMAXPROCS`, 1 = serial). Every output element is computed from its own inputs
-by the same serial code, so the result is bit-identical for every worker count;
-tests assert it against the serial path.
+`GOMAXPROCS`, 1 = serial, no goroutine started). Every output element is computed
+from its own inputs by the same kernels as the serial path (one implementation,
+called over a range), so the result is bit-identical for every worker count;
+tests assert it against the serial path and against hashes pinned at v0.8.0. The
+exported `MatMul` methods stay serial on the caller's goroutine.
 
 The contract is an **error bound**, derived in the package documentation and
 asserted in the tests against a `math/big` oracle, not equality with `Dgemm`.

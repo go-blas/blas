@@ -74,8 +74,7 @@ func TestParallelEqualsSerial(t *testing.T) {
 }
 
 // TestParallelGOMAXPROCS1: the default worker count under GOMAXPROCS=1 (serial)
-// and under many processors agree, including through CPUBatch, which is not
-// given Options.Workers.
+// and under many processors agree, including through CPUBatch.
 func TestParallelGOMAXPROCS1(t *testing.T) {
 	forceParallel(t)
 	r := newRand(12)
@@ -242,6 +241,149 @@ func TestParallelErrorPathsDoNotLeak(t *testing.T) {
 	goroutinesSettle(t, before)
 }
 
+// TestExportedMatMulIsSerial: the exported MatMul methods run on the caller's
+// goroutine, so the caller can recover from a panic (a short c); on a pool
+// goroutine it would kill the process.
+func TestExportedMatMulIsSerial(t *testing.T) {
+	const m, n, k = 300, 300, 64 // big enough for any parallel path
+	a := make([]int16, m*k)
+	bt := make([]int16, n*k)
+	for _, be := range []Backend{CPU{}, CPU16{}, CPUFP32{}, CPUBatch{}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s: a short c did not panic on the caller's goroutine", be.Name())
+				}
+			}()
+			_ = be.MatMul(m, n, k, a, k, bt, k, make([]int32, 2), n)
+		}()
+	}
+}
+
+// embedCPU embeds CPU without overriding anything.
+type embedCPU struct{ CPU }
+
+// peakExtraGoroutines runs f and returns how many goroutines beyond the
+// caller's (and the sampler's own) existed at the sampled instants.
+func peakExtraGoroutines(f func()) int {
+	// goroutines of an earlier call may still be exiting: wait for a steady count.
+	steady, last := 0, -1
+	for deadline := time.Now().Add(5 * time.Second); steady < 5 && time.Now().Before(deadline); {
+		if g := runtime.NumGoroutine(); g == last {
+			steady++
+		} else {
+			steady, last = 0, g
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	base := runtime.NumGoroutine() + 1 // the sampler
+	var peak atomic.Int64
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if g := int64(runtime.NumGoroutine()); g > peak.Load() {
+				peak.Store(g)
+			}
+			select {
+			case <-stop:
+				return
+			default:
+				runtime.Gosched()
+			}
+		}
+	}()
+	f()
+	close(stop)
+	<-done
+	return int(peak.Load()) - base
+}
+
+// leastExtraGoroutines is the smallest peakExtraGoroutines of several runs:
+// goroutines of the runtime or of an earlier call still exiting under load add
+// to some runs, while code that starts goroutines adds to every one.
+func leastExtraGoroutines(f func()) int {
+	least := peakExtraGoroutines(f)
+	for i := 0; i < 4 && least > 0; i++ {
+		least = min(least, peakExtraGoroutines(f))
+	}
+	return least
+}
+
+// TestWorkersOneStartsNoGoroutine: Workers == 1 is serial for every backend
+// type, the value types, a pointer and an embedding type included; the same
+// call with Workers 4 does start goroutines (the control of the sampler).
+func TestWorkersOneStartsNoGoroutine(t *testing.T) {
+	forceParallel(t)
+	const m, n, k = 120, 120, 600
+	r := newRand(21)
+	a := colMajor(m, k, m, gen(r, 2))
+	b := colMajor(k, n, k, gen(r, 2))
+	c := make([]float64, m*n)
+	for _, be := range []Backend{CPU{}, &CPU{}, embedCPU{}, CPU16{}, CPUFP32{}, CPUBatch{}} {
+		run := func(w int) func() {
+			return func() {
+				if err := Gemm(m, n, k, a, m, b, k, c, m, &Options{Backend: be, Workers: w}); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		if extra := leastExtraGoroutines(run(1)); extra > 0 {
+			t.Fatalf("%T with Workers 1: %d extra goroutines", be, extra)
+		}
+		if extra := peakExtraGoroutines(run(4)); extra < 1 {
+			t.Fatalf("%T with Workers 4: no extra goroutine seen (sampler blind)", be)
+		}
+	}
+}
+
+// TestWorkerScratchIsPerWorker: parallelForW builds its range function once
+// per goroutine, while many more ranges than workers are handed out.
+func TestWorkerScratchIsPerWorker(t *testing.T) {
+	const workers, n = 4, 1000
+	var made, ranges atomic.Int64
+	parallelForW(workers, n, 1<<30, func() func(lo, hi int) {
+		made.Add(1)
+		return func(lo, hi int) { ranges.Add(1) }
+	})
+	if made.Load() > workers || ranges.Load() <= made.Load() {
+		t.Fatalf("%d scratch sets for %d ranges, %d workers", made.Load(), ranges.Load(), workers)
+	}
+}
+
+// TestWorkerScratchCountsInBound: with MaxWorkBytes just above the serial need,
+// the worker count is lowered and the call still succeeds (no new ErrSize).
+func TestWorkerScratchCountsInBound(t *testing.T) {
+	forceParallel(t)
+	const m, n, k, s = 40, 40, 200, 4
+	r := newRand(22)
+	a := colMajor(m, k, m, gen(r, 2))
+	b := colMajor(k, n, k, gen(r, 2))
+	ref := make([]float64, m*n)
+	if err := Gemm(m, n, k, a, m, b, k, ref, m, &Options{Moduli: s, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	tight := workBytes(m, n, k, s).Int64()
+	c := make([]float64, m*n)
+	var extra int
+	for _, bound := range []int64{tight, tight + workerScratchBytes(k, s), tight + 3*workerScratchBytes(k, s)} {
+		extra = leastExtraGoroutines(func() {
+			if err := Gemm(m, n, k, a, m, b, k, c, m, &Options{Moduli: s, Workers: 64, MaxWorkBytes: bound}); err != nil {
+				t.Error(err)
+			}
+		})
+		if i := firstDiff(ref, c); i >= 0 {
+			t.Fatalf("bound %d: differs at %d", bound, i)
+		}
+		if bound == tight && extra > 0 {
+			t.Fatalf("bound %d leaves no room for a worker, saw %d extra goroutines", bound, extra)
+		}
+	}
+	if extra > 3 {
+		t.Fatalf("room for 3 extra workers, saw %d extra goroutines", extra)
+	}
+}
+
 func TestNegativeWorkersRefused(t *testing.T) {
 	a := []float64{1}
 	c := []float64{0}
@@ -251,21 +393,41 @@ func TestNegativeWorkersRefused(t *testing.T) {
 }
 
 // TestParallelAllocsIndependentOfSize: the allocation count of the parallel
-// reconstruction depends on the worker count, not on the size of the matrix.
+// reconstruction and scaling depends on the worker count, not on the size of the
+// matrix nor on the number of ranges handed out. The range count is varied
+// directly through the worker count (4*workers ranges): with scratch per range
+// the allocations would follow it, with scratch per worker they follow the
+// goroutines only (a fixed few per worker).
 func TestParallelAllocsIndependentOfSize(t *testing.T) {
 	forceParallel(t)
 	pl := newPlan(8, DefaultModuli)
-	allocs := func(m, n int) float64 {
+	rec := func(w, m, n int) float64 {
 		res := make([]uint16, DefaultModuli*m*n)
 		mu, nu := make([]int, m), make([]int, n)
 		c := make([]float64, m*n)
-		return testing.AllocsPerRun(5, func() { reconstructPar(4, pl, res, mu, nu, m, n, c, m) })
+		return testing.AllocsPerRun(5, func() { reconstructPar(w, pl, res, mu, nu, m, n, c, m) })
 	}
-	small, large := allocs(64, 64), allocs(256, 256)
-	// the pool starts at most 3 goroutines, each with a few scratch buffers; the
-	// number of ranges handed out must not show.
-	if large > small+8 {
-		t.Fatalf("allocations grow with the size: %v for 64x64, %v for 256x256", small, large)
+	scale := func(w, rows, k int) float64 {
+		get := func(i, h int) float64 { return float64(i + h + 1) }
+		return testing.AllocsPerRun(5, func() { scaleRowsPar(w, rows, k, pl.h, get) })
+	}
+	// same workers, a 16x larger matrix (chunks 16x longer, same range count).
+	if s, l := rec(4, 64, 64), rec(4, 256, 256); l > s {
+		t.Fatalf("reconstruct allocations grow with the size: %v then %v", s, l)
+	}
+	if s, l := scale(4, 64, 64), scale(4, 1024, 64); l > s {
+		t.Fatalf("scaling allocations grow with the size: %v then %v", s, l)
+	}
+	// 2 then 16 workers: 8 then 64 ranges. Allocations per extra worker are
+	// constant: the step from 2 to 9 workers equals the step from 9 to 16.
+	for name, f := range map[string]func(w int) float64{
+		"reconstruct": func(w int) float64 { return rec(w, 128, 128) },
+		"scaling":     func(w int) float64 { return scale(w, 128, 64) },
+	} {
+		a2, a9, a16 := f(2), f(9), f(16)
+		if a9-a2 != a16-a9 {
+			t.Fatalf("%s: allocations are not linear in the workers: %v, %v, %v", name, a2, a9, a16)
+		}
 	}
 }
 

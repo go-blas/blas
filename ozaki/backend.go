@@ -64,7 +64,7 @@ func (c CPUBatch) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint1
 	if err := checkBatchArgs(m, n, k, a, bt, ms, res); err != nil {
 		return err
 	}
-	return residuesViaMatMulN(resolveWorkers(0), c.CPU, m, n, k, a, bt, ms, res)
+	return residuesViaMatMulN(1, c.CPU, m, n, k, a, bt, ms, res)
 }
 
 // CPU is the pure-Go backend with int32 accumulation (Lambda = 2^31-1) on
@@ -82,12 +82,29 @@ func (CPU) InputBits() int { return 8 }
 
 // MatMul implements Backend.
 //
-// The rows of the result are computed on up to GOMAXPROCS goroutines (a
-// product too small to pay for them runs on the caller's); every entry is the
-// same serial dot product, so the result does not depend on the count.
+// It runs on the calling goroutine, so a panic (a short c, say) reaches the
+// caller. Gemm splits the rows over Options.Workers goroutines itself, calling
+// the same kernel (matMulRows).
 func (CPU) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	matMulPar[int32](resolveWorkers(0), m, n, k, a, lda, bt, ldb, c, ldc)
+	matMulRows[int32](0, m, n, k, a, lda, bt, ldb, c, ldc)
 	return nil
+}
+
+// matMulRows is the pure-Go integer product for the rows lo <= i < hi of the
+// result, accumulating in T (int32 or float32): the one kernel of MatMul and of
+// its row-parallel form inside Gemm.
+func matMulRows[T int32 | float32](lo, hi, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
+	for i := lo; i < hi; i++ {
+		ar := a[i*lda : i*lda+k]
+		for j := 0; j < n; j++ {
+			br := bt[j*ldb : j*ldb+k]
+			var s T
+			for h, x := range ar {
+				s += T(x) * T(br[h])
+			}
+			c[i*ldc+j] = int32(s)
+		}
+	}
 }
 
 // CPU16 is CPU for 16-bit residues (Lambda = 2^31-1, InputBits = 16): it
@@ -118,8 +135,8 @@ func (CPUFP32) Lambda() int64 { return 1 << 24 }
 // InputBits implements Backend.
 func (CPUFP32) InputBits() int { return 8 }
 
-// MatMul implements Backend.
+// MatMul implements Backend. Like CPU's, it runs on the calling goroutine.
 func (CPUFP32) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	matMulPar[float32](resolveWorkers(0), m, n, k, a, lda, bt, ldb, c, ldc)
+	matMulRows[float32](0, m, n, k, a, lda, bt, ldb, c, ldc)
 	return nil
 }

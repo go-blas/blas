@@ -158,12 +158,15 @@ func (f *fixedPlan) crt(r []uint16) (mag u256, neg bool) {
 // once to the nearest float64. It is bit-identical to reconstructBig, which it
 // calls for the entries whose result is subnormal or overflows.
 func reconstruct(pl *plan, res []uint16, mu, nu []int, m, n int, c []float64, ldc int) {
-	fp := newFixedPlan(pl)
-	s := len(pl.ms)
-	mn := m * n
-	r := make([]uint16, s)
 	var scratch bigScratch
-	for i := 0; i < m; i++ {
+	reconstructRows(pl, newFixedPlan(pl), make([]uint16, len(pl.ms)), &scratch, 0, m, res, mu, nu, n, m*n, c, ldc)
+}
+
+// reconstructRows is reconstruct for the rows lo <= i < hi, with the caller's
+// scratch (fp, its digits, r of len s, scratch): the one kernel of the serial
+// and of the parallel reconstruction. mn is m*n, the size of a residue plane.
+func reconstructRows(pl *plan, fp *fixedPlan, r []uint16, scratch *bigScratch, lo, hi int, res []uint16, mu, nu []int, n, mn int, c []float64, ldc int) {
+	for i := lo; i < hi; i++ {
 		for j := 0; j < n; j++ {
 			idx := i*n + j
 			for t := range r {
@@ -172,7 +175,7 @@ func reconstruct(pl *plan, res []uint16, mu, nu []int, m, n int, c []float64, ld
 			mag, neg := fp.crt(r)
 			x, ok := mag.float64(-mu[i] - nu[j])
 			if !ok {
-				x = reconstructBig(pl, r, -mu[i]-nu[j], &scratch)
+				x = reconstructBig(pl, r, -mu[i]-nu[j], scratch)
 			} else if neg {
 				x = -x
 			}

@@ -49,12 +49,17 @@ type Options struct {
 	// MaxWorkBytes bounds the working storage; 0 means the default.
 	MaxWorkBytes int64
 	// Workers bounds the goroutines of the host phases (scaling, residues of
-	// the operands, the pure-Go integer GEMM, accumulation and Garner's
-	// reconstruction), each split by disjoint rows or index ranges: the
-	// result is bit-identical for every value. 0 means runtime.GOMAXPROCS(0)
-	// and 1 the serial code on the calling goroutine; a negative value is
-	// refused with ErrArg. A BatchBackend's own Residues (CPUBatch included)
-	// is not given this count and uses GOMAXPROCS.
+	// the operands, accumulation, Garner's reconstruction, and the integer GEMM
+	// when Backend is exactly CPU{}, CPU16{}, CPUFP32{} or CPUBatch{}), each
+	// split by disjoint rows or index ranges: the result is bit-identical for
+	// every value. 0 means runtime.GOMAXPROCS(0), 1 the serial code on the
+	// calling goroutine alone (no goroutine is started, whatever the Backend),
+	// and the count is capped at 1024; a negative value is refused with ErrArg.
+	// The scratch of each extra worker counts in MaxWorkBytes, which lowers the
+	// count when it does not fit. A Backend of another type (a pointer, a type
+	// embedding CPU, a device) has its own MatMul called serially, and a
+	// BatchBackend other than CPUBatch runs its own Residues: neither is
+	// controlled by Workers. The exported MatMul methods are always serial.
 	Workers int
 }
 
@@ -224,6 +229,17 @@ func Gemm(m, n, k int, a []float64, lda int, b []float64, ldb int, c []float64, 
 	// nothing to compute (and A and B are not read).
 	if m == 0 || n == 0 {
 		return nil
+	}
+	// Scratch per worker is charged to the bound: the worker count is lowered
+	// until it fits (the serial count always does, workBytes passed above).
+	if workers > 1 {
+		base := workBytes(m, n, k, s)
+		room := new(big.Int).Sub(big.NewInt(maxWork), base).Int64() // 0 <= room <= maxWork
+		workers = int(min(int64(workers), 1+room/workerScratchBytes(k, s)))
+	}
+	// The reference batch backend is the CPU one with Workers applied to it.
+	if cb, ok := be.(CPUBatch); ok {
+		be = cb.CPU
 	}
 	pl := newPlan(be.InputBits(), s)
 
@@ -405,17 +421,28 @@ func scaleRows(rows, k, h int, get func(i, h int) float64) ([]int, []float64, er
 	out := make([]float64, rows*k)
 	tmp := make([]float64, k)
 	for i := range exp {
-		for q := range tmp {
-			tmp[q] = get(i, q)
-		}
-		mu, err := scaleExp(tmp, h)
+		mu, err := scaleRow(tmp, out[i*k:(i+1)*k], i, h, get)
 		if err != nil {
 			return nil, nil, err
 		}
 		exp[i] = mu
-		for q, x := range tmp {
-			out[i*k+q] = math.Trunc(math.Ldexp(x, mu))
-		}
 	}
 	return exp, out, nil
+}
+
+// scaleRow scales and truncates row i, read through get into the scratch tmp
+// (len k), into dst (len k), and returns its exponent. It is the one kernel of
+// the serial and of the parallel scaling.
+func scaleRow(tmp, dst []float64, i, h int, get func(i, h int) float64) (int, error) {
+	for q := range tmp {
+		tmp[q] = get(i, q)
+	}
+	mu, err := scaleExp(tmp, h)
+	if err != nil {
+		return 0, err
+	}
+	for q, x := range tmp {
+		dst[q] = math.Trunc(math.Ldexp(x, mu))
+	}
+	return mu, nil
 }

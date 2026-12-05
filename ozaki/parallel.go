@@ -1,7 +1,6 @@
 package ozaki
 
 import (
-	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -23,33 +22,55 @@ func resolveWorkers(w int) int {
 	return w
 }
 
-// maxWorkers caps the pool whatever the caller asks for.
+// maxWorkers caps the pool whatever the caller asks for: Options.Workers above
+// it is served with this many goroutines.
 const maxWorkers = 1024
 
-// parallelFor calls fn(lo, hi) for disjoint ranges covering [0, n), from at
-// most workers goroutines (the caller's among them), each range handed out once
-// by an atomic counter. Every call is independent of the others, so the result
-// does not depend on the order or the number of ranges; every goroutine has
-// returned when parallelFor does. work is the estimated operation count, below
-// minParallelWork the whole range is one serial call. fn must not panic.
+// workerScratchBytes is the scratch one extra worker goroutine owns: the
+// scaling row (8k), the Garner digits and residues (10s) and the big-number
+// temporaries of the rare entries (a generous 4096). Gemm charges it to
+// MaxWorkBytes and lowers the worker count to fit.
+func workerScratchBytes(k, s int) int64 { return 8*int64(k) + 10*int64(s) + 4096 }
+
+// parallelFor is parallelForW for a fn that needs no per-worker scratch.
 func parallelFor(workers, n int, work int64, fn func(lo, hi int)) {
+	parallelForW(workers, n, work, func() func(lo, hi int) { return fn })
+}
+
+// parallelForW calls fn(lo, hi) for disjoint ranges covering [0, n), from at
+// most workers goroutines (the caller's among them), each range handed out once
+// by an atomic counter. mk is called once per goroutine and returns its range
+// function, which may own scratch storage: scratch is per worker, not per range.
+// Every call is independent of the others, so the result does not depend on the
+// order or the number of ranges; every goroutine has returned when parallelForW
+// does. work is the estimated operation count, below minParallelWork the whole
+// range is one serial call. fn must not panic.
+func parallelForW(workers, n int, work int64, mk func() func(lo, hi int)) {
 	if n <= 0 {
 		return
 	}
 	workers = min(workers, n, maxWorkers)
 	if workers <= 1 || work < minParallelWork {
-		fn(0, n)
+		mk()(0, n)
 		return
 	}
-	chunk := max(1, (n+4*workers-1)/(4*workers))
+	// chunk = ceil(n / 4*workers), computed without overflowing int on 32 bits.
+	q, r := n/(4*workers), n%(4*workers)
+	if r != 0 {
+		q++
+	}
+	chunk := int64(max(1, q))
 	var next atomic.Int64
 	run := func() {
+		fn := mk()
 		for {
-			lo := int(next.Add(int64(chunk))) - chunk
-			if lo >= n {
+			// compared as int64: the counter may pass MaxInt32 on 386.
+			lo64 := next.Add(chunk) - chunk
+			if lo64 >= int64(n) {
 				return
 			}
-			fn(lo, min(lo+chunk, n))
+			lo := int(lo64)
+			fn(lo, int(min(lo64+chunk, int64(n))))
 		}
 	}
 	var wg sync.WaitGroup
@@ -74,23 +95,19 @@ func scaleRowsPar(workers, rows, k, h int, get func(i, h int) float64) ([]int, [
 	exp := make([]int, rows)
 	out := make([]float64, rows*k)
 	var bad atomic.Bool
-	parallelFor(workers, rows, int64(rows)*int64(k), func(lo, hi int) {
+	parallelForW(workers, rows, int64(rows)*int64(k), func() func(lo, hi int) {
 		tmp := make([]float64, k)
-		for i := lo; i < hi; i++ {
-			if bad.Load() {
-				return
-			}
-			for q := range tmp {
-				tmp[q] = get(i, q)
-			}
-			mu, err := scaleExp(tmp, h)
-			if err != nil {
-				bad.Store(true)
-				return
-			}
-			exp[i] = mu
-			for q, x := range tmp {
-				out[i*k+q] = math.Trunc(math.Ldexp(x, mu))
+		return func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				if bad.Load() {
+					return
+				}
+				mu, err := scaleRow(tmp, out[i*k:(i+1)*k], i, h, get)
+				if err != nil {
+					bad.Store(true)
+					return
+				}
+				exp[i] = mu
 			}
 		}
 	})
@@ -138,59 +155,40 @@ func reconstructPar(workers int, pl *plan, res []uint16, mu, nu []int, m, n int,
 	proto := newFixedPlan(pl)
 	s := len(pl.ms)
 	mn := m * n
-	parallelFor(workers, m, int64(m)*int64(n)*int64(s), func(lo, hi int) {
+	parallelForW(workers, m, int64(m)*int64(n)*int64(s), func() func(lo, hi int) {
 		fp := *proto
 		fp.digits = make([]uint64, s)
 		r := make([]uint16, s)
 		var scratch bigScratch
-		for i := lo; i < hi; i++ {
-			for j := 0; j < n; j++ {
-				idx := i*n + j
-				for t := range r {
-					r[t] = res[t*mn+idx]
-				}
-				mag, neg := fp.crt(r)
-				x, ok := mag.float64(-mu[i] - nu[j])
-				if !ok {
-					x = reconstructBig(pl, r, -mu[i]-nu[j], &scratch)
-				} else if neg {
-					x = -x
-				}
-				c[i+j*ldc] = x
-			}
+		return func(lo, hi int) {
+			reconstructRows(pl, &fp, r, &scratch, lo, hi, res, mu, nu, n, mn, c, ldc)
 		}
 	})
 }
 
-// matMulPar is the row-parallel integer GEMM of the pure-Go backends: rows of
-// the result are independent, each is computed by the serial kernel unchanged.
+// matMulPar is matMulRows over disjoint row ranges: rows of the result are
+// independent, each is computed by the serial kernel unchanged.
 func matMulPar[T int32 | float32](workers, m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) {
 	parallelFor(workers, m, int64(m)*int64(n)*int64(k), func(lo, hi int) {
-		for i := lo; i < hi; i++ {
-			ar := a[i*lda : i*lda+k]
-			for j := 0; j < n; j++ {
-				br := bt[j*ldb : j*ldb+k]
-				var s T
-				for h, x := range ar {
-					s += T(x) * T(br[h])
-				}
-				c[i*ldc+j] = int32(s)
-			}
-		}
+		matMulRows[T](lo, hi, n, k, a, lda, bt, ldb, c, ldc)
 	})
 }
 
-// matMulWith runs be.MatMul, split over workers goroutines when be is exactly
-// one of the pure-Go backends of this package. A type embedding one of them and
-// overriding MatMul is not: it must see its own MatMul called.
+// matMulWith runs be.MatMul. With more than one worker and be exactly one of
+// the value types CPU, CPU16 or CPUFP32, the rows are split over the workers;
+// anything else (a pointer, a type embedding one of them, a device) has its
+// own MatMul called on this goroutine, which is serial for the pure-Go ones.
+// Workers == 1 is therefore always serial.
 func matMulWith(workers int, be Backend, m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	switch be.(type) {
-	case CPU, CPU16, CPUBatch:
-		matMulPar[int32](workers, m, n, k, a, lda, bt, ldb, c, ldc)
-		return nil
-	case CPUFP32:
-		matMulPar[float32](workers, m, n, k, a, lda, bt, ldb, c, ldc)
-		return nil
+	if workers > 1 {
+		switch be.(type) {
+		case CPU, CPU16:
+			matMulPar[int32](workers, m, n, k, a, lda, bt, ldb, c, ldc)
+			return nil
+		case CPUFP32:
+			matMulPar[float32](workers, m, n, k, a, lda, bt, ldb, c, ldc)
+			return nil
+		}
 	}
 	return be.MatMul(m, n, k, a, lda, bt, ldb, c, ldc)
 }

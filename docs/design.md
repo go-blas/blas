@@ -802,8 +802,10 @@ no part in `Dgemm`, and the pure-Go `CPU` backend is slow by design.
 - The host phases (scaling, operand residues, the pure-Go integer GEMM,
   accumulation and the reconstruction) run over a bounded worker pool,
   `Options.Workers` (0 = `GOMAXPROCS`, 1 = serial), each output element or row
-  computed from its own inputs by the serial code: the result is bit-identical
-  for every worker count, asserted against the serial path.
+  computed from its own inputs by the same kernels as the serial path: the
+  result is bit-identical for every worker count, asserted against the serial
+  path and against hashes pinned at v0.8.0. The exported `MatMul` methods stay
+  serial; `Workers: 1` starts no goroutine.
 - Deferred: transposes and `alpha`/`beta`, the Neural Engine and SME backends,
   the accurate scaling variant ("OS II-accu") and measurements of this package
   against `Dgemm`.
