@@ -3,8 +3,13 @@ package ozaki
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"math"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -329,9 +334,13 @@ func TestWorkerScratchCountsInBound(t *testing.T) {
 	}
 	tight := workBytes(m, n, k, s).Int64()
 	c := make([]float64, m*n)
-	var extra int
-	for _, bound := range []int64{tight, tight + workerScratchBytes(k, s), tight + 3*workerScratchBytes(k, s)} {
-		_, extra = startedGoroutines(func() {
+	bounds := []struct {
+		bound int64
+		extra int
+	}{{tight, 0}, {tight + workerScratchBytes(k, s), 1}, {tight + 3*workerScratchBytes(k, s), 3}}
+	for _, bd := range bounds {
+		bound := bd.bound
+		_, extra := startedGoroutines(func() {
 			if err := Gemm(m, n, k, a, m, b, k, c, m, &Options{Moduli: s, Workers: 64, MaxWorkBytes: bound}); err != nil {
 				t.Error(err)
 			}
@@ -339,12 +348,45 @@ func TestWorkerScratchCountsInBound(t *testing.T) {
 		if i := firstDiff(ref, c); i >= 0 {
 			t.Fatalf("bound %d: differs at %d", bound, i)
 		}
-		if bound == tight && extra > 0 {
-			t.Fatalf("bound %d leaves no room for a worker, saw %d extra goroutines", bound, extra)
+		if extra != bd.extra {
+			t.Fatalf("bound %d leaves room for %d extra workers, %d started in one call", bound, bd.extra, extra)
 		}
 	}
-	if extra != 3 {
-		t.Fatalf("room for 3 extra workers, %d started in one call", extra)
+}
+
+// TestOnlyOneGoStatement: the goStarted and goWidest counters are exact only
+// while parallelForW holds the package's only go statement, so a goroutine
+// started anywhere else in ozaki fails here.
+func TestOnlyOneGoStatement(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool {
+		return !strings.HasSuffix(fi.Name(), "_test.go")
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gos := map[string]int{}
+	for _, p := range pkgs {
+		for name, f := range p.Files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if fd, ok := n.(*ast.FuncDecl); ok {
+					ast.Inspect(fd, func(m ast.Node) bool {
+						if _, ok := m.(*ast.GoStmt); ok {
+							gos[name+" "+fd.Name.Name]++
+						}
+						return true
+					})
+					return false
+				}
+				if _, ok := n.(*ast.GoStmt); ok {
+					gos[name+" (outside a func)"]++
+				}
+				return true
+			})
+		}
+	}
+	if len(gos) != 1 || gos["parallel.go parallelForW"] != 1 {
+		t.Fatalf("go statements by file and function: %v, want exactly parallel.go parallelForW once", gos)
 	}
 }
 
