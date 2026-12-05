@@ -106,7 +106,14 @@ func Lascl[T Float](typ byte, cfrom, cto T, m, n int, a []T, lda int) {
 
 // Lasrt is xLASRT for ID = 'I' (dlasrt.f): it sorts d into increasing order by
 // quicksort with insertion sort for short partitions, as the reference does.
-func Lasrt[T Float](n int, d []T) {
+func Lasrt[T Float](n int, d []T) { lasrt(false, n, d) }
+
+// LasrtD is xLASRT for ID = 'D': Lasrt into decreasing order.
+func LasrtD[T Float](n int, d []T) { lasrt(true, n, d) }
+
+// lasrt is the two sorts of dlasrt.f, which differ only in the three comparisons
+// of the insertion and the partition (the median of three is the same).
+func lasrt[T Float](dec bool, n int, d []T) {
 	const sel = 20
 	// n <= 1 needs no quick return: the partition loop leaves such a range
 	// unchanged (TestLasrtEdges).
@@ -120,7 +127,7 @@ func Lasrt[T Float](n int, d []T) {
 			// Insertion sort on d(start:endd).
 			for i := start + 1; i <= endd; i++ {
 				for j := i; j >= start+1; j-- {
-					if d[j-1] < d[j-2] {
+					if (!dec && d[j-1] < d[j-2]) || (dec && d[j-1] > d[j-2]) {
 						d[j-1], d[j-2] = d[j-2], d[j-1]
 					} else {
 						break
@@ -155,13 +162,13 @@ func Lasrt[T Float](n int, d []T) {
 			for {
 				for {
 					j--
-					if !(d[j-1] > dmnmx) {
+					if (!dec && !(d[j-1] > dmnmx)) || (dec && !(d[j-1] < dmnmx)) {
 						break
 					}
 				}
 				for {
 					i++
-					if !(d[i-1] < dmnmx) {
+					if (!dec && !(d[i-1] < dmnmx)) || (dec && !(d[i-1] > dmnmx)) {
 						break
 					}
 				}
