@@ -13,6 +13,13 @@ import (
 // It is a variable so that the tests can force the parallel path on small data.
 var minParallelWork int64 = 1 << 16
 
+// goStarted counts the goroutines parallelForW has started (the package's only
+// go statement) and goWidest the most it started in one call: the tests read
+// them to prove that Workers 1 starts none, that Workers 4 does start some and
+// that a lowered worker count holds, counts a goroutine sampler can only
+// estimate (it saw none on a loaded arm64 runner while four workers ran).
+var goStarted, goWidest atomic.Int64
+
 // resolveWorkers maps the Options.Workers knob to a worker count: 0 means
 // GOMAXPROCS, 1 means serial, a negative value is rejected by Options.resolve.
 func resolveWorkers(w int) int {
@@ -75,6 +82,13 @@ func parallelForW(workers, n int, work int64, mk func() func(lo, hi int)) {
 	}
 	var wg sync.WaitGroup
 	wg.Add(workers - 1)
+	goStarted.Add(int64(workers - 1))
+	for {
+		w := goWidest.Load()
+		if int64(workers-1) <= w || goWidest.CompareAndSwap(w, int64(workers-1)) {
+			break
+		}
+	}
 	for w := 1; w < workers; w++ {
 		go func() {
 			defer wg.Done()
