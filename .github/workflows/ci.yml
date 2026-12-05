@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The macOS -race shards (test-macos) do not run on pull requests: they run
+  # on push to main, here nightly, and on demand.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -79,8 +84,15 @@ jobs:
   # covblocks, so it holds the same packages to the same 100%.
   # The gate job keeps the name `test (macos-latest)` that a required status
   # check refers to.
+  #
+  # Not on pull requests: the hosted macOS runner is the scarcest one and a
+  # shard that never acquires it (cancelled, no step run) turned pull requests
+  # red eleven times without a code defect. A pull request is held to the same
+  # 100% by the amd64 `test` lane; the arm64 wrapper is covered on main, nightly
+  # and on workflow_dispatch.
   test-macos:
     name: test shard ${{ matrix.shard }} (macos-latest)
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -147,13 +159,22 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.3
+      # On a pull request test-macos is skipped by design, so its result is
+      # "skipped" and there is no profile to merge: the gate is green with a
+      # note. On every other event a skipped or failed shard still fails it.
+      - name: macOS shards do not run on pull requests
+        if: ${{ github.event_name == 'pull_request' }}
+        run: echo "macOS -race shards run on push to main, nightly and on workflow_dispatch; shard result is ${{ needs.test-macos.result }}"
       - name: Every shard must have succeeded
+        if: ${{ github.event_name != 'pull_request' }}
         run: (cd internal/cmd && go run ./covmerge -needs "${{ needs.test-macos.result }}")
       - uses: actions/download-artifact@v8
+        if: ${{ github.event_name != 'pull_request' }}
         with:
           pattern: cover-*
           merge-multiple: true
       - name: Merge the shard profiles + 100% coverage gate
+        if: ${{ github.event_name != 'pull_request' }}
         # The shards ran on arm64 macOS: the profile names the sources by
         # import path, so reading it on another host is exact.
         run: |
@@ -172,6 +193,11 @@ jobs:
         with:
           go-version: 1.27.3
       - run: cd internal/cmd && go vet ./... && go test ./...
+      # The shard table must partition the module and name the shards of the
+      # test-macos matrix. The macOS job reads this check too, but it no
+      # longer runs on pull requests.
+      - name: shard table matches the module and the workflow
+        run: cd internal/cmd && go run ./shards -shard rest
 
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
