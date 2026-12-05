@@ -206,6 +206,12 @@ Transpose flags are case-insensitive, as in netlib (`blas.Transpose(n)` is
   argument guard in turn and requires the tests to fail by an assertion.
 * The macOS `-race` shards (the arm64 host) do not run on pull requests: they
   run on every push to main, nightly at 03:17 UTC, and on `workflow_dispatch`.
+* Which suite runs where: the `-race` lanes (ubuntu, windows, arm64, macOS)
+  run `go test -race -short`, the sweeps sized for the race detector, and hold
+  the 100% block gate. The `full` job runs the whole suite (no `-short`, no
+  `-race`: the full Laed4 grids, every Laed4Rough round, the large eigen
+  sizes) on ubuntu and arm64, on push to main, nightly and on
+  `workflow_dispatch`, not on pull requests.
 
 ## Regenerating the assembly
 
