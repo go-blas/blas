@@ -201,6 +201,71 @@ func Syev(jobz, uplo byte, n, lda int) int {
 	return 0
 }
 
+// Syevr checks the scalar parameters of xSYEVR(JOBZ, RANGE, UPLO, N, A, LDA, VL,
+// VU, IL, IU, ABSTOL, M, W, Z, LDZ, ISUPPZ, ...), in the reference's order
+// (dsyevr.f): JOBZ 1, RANGE 2 ('A', 'V' or 'I'), UPLO 3, N 4, LDA 6, VL and VU 8
+// (n > 0 and not VU > VL, which also refuses a NaN), IL 9, IU 10, LDZ 15. Flags
+// are upper case.
+func Syevr(jobz, rng, uplo byte, n, lda int, vl, vu float64, il, iu, ldz int) int {
+	wantz := jobz == 'V'
+	switch {
+	case jobz != 'N' && jobz != 'V': // guard
+		return 1
+	case rng != 'A' && rng != 'V' && rng != 'I': // guard
+		return 2
+	case !validUplo(uplo): // guard
+		return 3
+	case n < 0: // guard
+		return 4
+	case lda < max(1, n): // guard
+		return 6
+	}
+	if rng == 'V' && n > 0 && !(vu > vl) { // guard
+		return 8
+	}
+	if rng == 'I' {
+		if il < 1 || il > max(1, n) { // guard
+			return 9
+		}
+		if iu < min(n, il) || iu > n { // guard
+			return 10
+		}
+	}
+	if ldz < 1 || (wantz && ldz < n) { // guard
+		return 15
+	}
+	return 0
+}
+
+// SyevrLens checks the slice lengths of a SYEVR that is not a quick return
+// (n = 0): A 5, W 13 (n), and with the eigenvectors Z 14 (ldz x cols) and ISUPPZ 16
+// (2 cols), cols = n for 'A' and 'V' (the most the interval can hold), iu-il+1 for
+// 'I'.
+func SyevrLens(wantz bool, rng byte, n, lda, il, iu, ldz, lenA, lenW, lenZ, lenIsuppz int) int {
+	nA, okA := Need(n, n, lda)
+	if short(lenA, nA, okA) { // guard
+		return 5
+	}
+	if lenW < n { // guard
+		return 13
+	}
+	if !wantz {
+		return 0
+	}
+	cols := n
+	if rng == 'I' {
+		cols = iu - il + 1
+	}
+	nZ, okZ := Need(n, cols, ldz)
+	if short(lenZ, nZ, okZ) { // guard
+		return 14
+	}
+	if lenIsuppz < 2*cols { // guard
+		return 16
+	}
+	return 0
+}
+
 // SyevLens checks the slice lengths of a SYEV that is not a quick return (n = 0):
 // A 4, W 6 (n).
 func SyevLens(n, lda, lenA, lenW int) int {

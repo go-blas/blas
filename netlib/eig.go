@@ -174,6 +174,36 @@ func syevd[T ref.Float](name string, jobz lapack.Jobz, up blas.Uplo, n int, a []
 	return ref.Syevd(ref.RefKern[T](), ref.SyevdOrmNB(n), jobz == lapack.EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
 }
 
+// Dsyevr is DSYEVR: the selected eigenvalues, and optionally the eigenvectors, of a
+// symmetric matrix, by the MRRR algorithm or bisection and inverse iteration. See
+// lapack.Dsyevr.
+func Dsyevr(jobz lapack.Jobz, rng lapack.Range, uplo blas.Uplo, n int, a []float64, lda int, vl, vu float64, il, iu int, abstol float64, w, z []float64, ldz int, isuppz []int) (m, info int, err error) {
+	return syevr("DSYEVR", jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+}
+
+// Ssyevr is Dsyevr in single precision (SSYEVR).
+func Ssyevr(jobz lapack.Jobz, rng lapack.Range, uplo blas.Uplo, n int, a []float32, lda int, vl, vu float32, il, iu int, abstol float32, w, z []float32, ldz int, isuppz []int) (m, info int, err error) {
+	return syevr("SSYEVR", jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+}
+
+func syevr[T ref.Float](name string, jobz lapack.Jobz, rng lapack.Range, up blas.Uplo, n int, a []T, lda int, vl, vu T, il, iu int, abstol T, w, z []T, ldz int, isuppz []int) (int, int, error) {
+	jobz = lapack.Jobz(check.Upper(byte(jobz)))
+	rng = lapack.Range(check.Upper(byte(rng)))
+	up = blas.Uplo(check.Upper(byte(up)))
+	if p := check.Syevr(byte(jobz), byte(rng), byte(up), n, lda, float64(vl), float64(vu), il, iu, ldz); p != 0 { // guard
+		return 0, -p, argErr(name, p)
+	}
+	if n == 0 { // guard
+		return 0, 0, nil
+	}
+	wantz := jobz == lapack.EigenvaluesAndVectors
+	if p := check.SyevrLens(wantz, byte(rng), n, lda, il, iu, ldz, len(a), len(w), len(z), len(isuppz)); p != 0 { // guard
+		return 0, -p, argErr(name, p)
+	}
+	m, info := ref.Syevr(ref.RefKern[T](), func(ncols int) int { return ref.SyevrOrmNB(n, ncols) }, wantz, byte(rng), up == blas.Upper, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+	return m, info, nil
+}
+
 // Dormtr is DORMTR: Q*C, Q**T*C, C*Q or C*Q**T for the Q of Dsytrd. See
 // lapack.Dormtr.
 func Dormtr(side blas.Side, uplo blas.Uplo, trans blas.Transpose, m, n int, a []float64, lda int, tau []float64, c []float64, ldc int) error {
