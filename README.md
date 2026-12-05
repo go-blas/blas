@@ -208,10 +208,12 @@ Transpose flags are case-insensitive, as in netlib (`blas.Transpose(n)` is
   run on every push to main, nightly at 03:17 UTC, and on `workflow_dispatch`.
 * Which suite runs where: the `-race` lanes (ubuntu, windows, arm64, macOS)
   run `go test -race -short`, the sweeps sized for the race detector, and hold
-  the 100% block gate. The `full` job runs the whole suite (no `-short`, no
-  `-race`: the full Laed4 grids, every Laed4Rough round, the large eigen
-  sizes) on ubuntu and arm64, on push to main, nightly and on
-  `workflow_dispatch`, not on pull requests.
+  the 100% block gate. The `arch-native` (amd64, arm64) and `arch-386` lanes
+  run the whole suite (`go test ./...`, no `-short`, no `-race`: the full
+  Laed4 grids, every Laed4Rough round, the large eigen sizes) on every event,
+  pull requests included. Syevd also runs once under `-race -short` at
+  n = 129, where its GEMM calls (Laed3 and the blocked Ormtr) reach the
+  parallel path.
 
 ## Regenerating the assembly
 
