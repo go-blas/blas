@@ -315,7 +315,10 @@ func leastExtraGoroutines(f func()) int {
 // call with Workers 4 does start goroutines (the control of the sampler).
 func TestWorkersOneStartsNoGoroutine(t *testing.T) {
 	forceParallel(t)
-	const m, n, k = 120, 120, 600
+	// Small on purpose: forceParallel splits any size, and the sampler spins
+	// while every call runs (338 s of this test under -race with the load of
+	// the shared lanes at 120x120x600).
+	const m, n, k = 40, 40, 100
 	r := newRand(21)
 	a := colMajor(m, k, m, gen(r, 2))
 	b := colMajor(k, n, k, gen(r, 2))
