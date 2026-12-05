@@ -263,59 +263,23 @@ func TestExportedMatMulIsSerial(t *testing.T) {
 // embedCPU embeds CPU without overriding anything.
 type embedCPU struct{ CPU }
 
-// peakExtraGoroutines runs f and returns how many goroutines beyond the
-// caller's (and the sampler's own) existed at the sampled instants.
-func peakExtraGoroutines(f func()) int {
-	// goroutines of an earlier call may still be exiting: wait for a steady count.
-	steady, last := 0, -1
-	for deadline := time.Now().Add(5 * time.Second); steady < 5 && time.Now().Before(deadline); {
-		if g := runtime.NumGoroutine(); g == last {
-			steady++
-		} else {
-			steady, last = 0, g
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	base := runtime.NumGoroutine() + 1 // the sampler
-	var peak atomic.Int64
-	stop, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			if g := int64(runtime.NumGoroutine()); g > peak.Load() {
-				peak.Store(g)
-			}
-			select {
-			case <-stop:
-				return
-			default:
-				runtime.Gosched()
-			}
-		}
-	}()
+// startedGoroutines runs f and returns how many goroutines parallelForW started
+// during it, in all and in its widest single call. It counts at the go
+// statement, so a call that ends before any scheduler sample is still seen; the
+// ozaki tests never run in parallel, so no other call adds to the counters.
+func startedGoroutines(f func()) (total, widest int) {
+	goStarted.Store(0)
+	goWidest.Store(0)
 	f()
-	close(stop)
-	<-done
-	return int(peak.Load()) - base
-}
-
-// leastExtraGoroutines is the smallest peakExtraGoroutines of several runs:
-// goroutines of the runtime or of an earlier call still exiting under load add
-// to some runs, while code that starts goroutines adds to every one.
-func leastExtraGoroutines(f func()) int {
-	least := peakExtraGoroutines(f)
-	for i := 0; i < 4 && least > 0; i++ {
-		least = min(least, peakExtraGoroutines(f))
-	}
-	return least
+	return int(goStarted.Load()), int(goWidest.Load())
 }
 
 // TestWorkersOneStartsNoGoroutine: Workers == 1 is serial for every backend
 // type, the value types, a pointer and an embedding type included; the same
-// call with Workers 4 does start goroutines (the control of the sampler).
+// call with Workers 4 does start goroutines (the control of the counter).
 func TestWorkersOneStartsNoGoroutine(t *testing.T) {
 	forceParallel(t)
-	const m, n, k = 120, 120, 600
+	const m, n, k = 40, 40, 100
 	r := newRand(21)
 	a := colMajor(m, k, m, gen(r, 2))
 	b := colMajor(k, n, k, gen(r, 2))
@@ -328,11 +292,11 @@ func TestWorkersOneStartsNoGoroutine(t *testing.T) {
 				}
 			}
 		}
-		if extra := leastExtraGoroutines(run(1)); extra > 0 {
-			t.Fatalf("%T with Workers 1: %d extra goroutines", be, extra)
+		if total, _ := startedGoroutines(run(1)); total != 0 {
+			t.Fatalf("%T with Workers 1: %d goroutines started", be, total)
 		}
-		if extra := peakExtraGoroutines(run(4)); extra < 1 {
-			t.Fatalf("%T with Workers 4: no extra goroutine seen (sampler blind)", be)
+		if total, widest := startedGoroutines(run(4)); total < 1 || widest != 3 {
+			t.Fatalf("%T with Workers 4: %d goroutines started, %d at most in one call, want 3", be, total, widest)
 		}
 	}
 }
@@ -367,7 +331,7 @@ func TestWorkerScratchCountsInBound(t *testing.T) {
 	c := make([]float64, m*n)
 	var extra int
 	for _, bound := range []int64{tight, tight + workerScratchBytes(k, s), tight + 3*workerScratchBytes(k, s)} {
-		extra = leastExtraGoroutines(func() {
+		_, extra = startedGoroutines(func() {
 			if err := Gemm(m, n, k, a, m, b, k, c, m, &Options{Moduli: s, Workers: 64, MaxWorkBytes: bound}); err != nil {
 				t.Error(err)
 			}
@@ -379,8 +343,8 @@ func TestWorkerScratchCountsInBound(t *testing.T) {
 			t.Fatalf("bound %d leaves no room for a worker, saw %d extra goroutines", bound, extra)
 		}
 	}
-	if extra > 3 {
-		t.Fatalf("room for 3 extra workers, saw %d extra goroutines", extra)
+	if extra != 3 {
+		t.Fatalf("room for 3 extra workers, %d started in one call", extra)
 	}
 }
 

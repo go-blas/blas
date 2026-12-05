@@ -52,8 +52,10 @@ type BatchBackend interface {
 	Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16) error
 }
 
-// CPUBatch is CPU as a BatchBackend: the reference implementation of the
-// batch interface, computing the residues with the chunked CPU MatMul.
+// CPUBatch is CPU as a BatchBackend: a reference implementation of the batch
+// interface, computing the residues with the chunked CPU MatMul. Gemm itself
+// unwraps CPUBatch{} to CPU and runs the CPU residues directly; Residues is the
+// path of other BatchBackends and of direct callers.
 type CPUBatch struct{ CPU }
 
 // Name implements Backend.

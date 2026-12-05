@@ -159,7 +159,8 @@ Go, int32) is the first backend; `CPU16` (16-bit residues) and `CPUFP32` (a
 float32-accumulator model) test the other paths. A backend that can do the
 residues of all moduli in one submission (a GPU, from the scaled matrices
 uploaded once) implements the optional `BatchBackend` (`Residues`); `CPUBatch`
-is its reference, and `Gemm` returns the same bits through it. The CRT
+is its reference implementation (`Gemm` runs the plain `CPU` residues directly
+for `CPUBatch{}`; a tested equality, not a path through `Residues`). The CRT
 reconstruction is fixed-width (no allocation per entry) and bit-identical to the
 arbitrary-precision one. Inf and NaN are refused
 (`ErrNonFinite`); sizes are bounded before any allocation.
@@ -205,6 +206,12 @@ Transpose flags are case-insensitive, as in netlib (`blas.Transpose(n)` is
   argument guard in turn and requires the tests to fail by an assertion.
 * The macOS `-race` shards (the arm64 host) do not run on pull requests: they
   run on every push to main, nightly at 03:17 UTC, and on `workflow_dispatch`.
+* Which suite runs where: the `-race` lanes (ubuntu, windows, arm64, macOS)
+  run `go test -race -short`, the sweeps sized for the race detector, and hold
+  the 100% block gate. The `full` job runs the whole suite (no `-short`, no
+  `-race`: the full Laed4 grids, every Laed4Rough round, the large eigen
+  sizes) on ubuntu and arm64, on push to main, nightly and on
+  `workflow_dispatch`, not on pull requests.
 
 ## Regenerating the assembly
 
