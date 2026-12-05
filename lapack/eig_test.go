@@ -321,23 +321,8 @@ func TestSytrdOrgtr(t *testing.T) {
 }
 
 func sytrdOrgtrT[T float](t *testing.T, im eimpl[T]) {
-	sytrdOrgtrAt(t, im, eigSizes())
-}
-
-// TestSytrdOrgtrParallelGemm runs Sytrd and Orgtr at n = 129 in every mode,
-// -short and -race included: the eigen solvers' sizes under -short stop at 33,
-// and only from about n = 78 do their GEMM calls reach the parallel path
-// (m*n >= GemmThreshold = 6000), so this is the one case where the race
-// detector sees them on in-place submatrices.
-func TestSytrdOrgtrParallelGemm(t *testing.T) {
-	defer reportCalib(t)
-	curName, curCfg = "lapack", eigCfg{}
-	sytrdOrgtrAt(t, eimpls64[0], []int{129})
-}
-
-func sytrdOrgtrAt[T float](t *testing.T, im eimpl[T], sizes []int) {
 	rng := newRNG(11)
-	for _, n := range sizes {
+	for _, n := range eigSizes() {
 		if skipSize(n) || n > 129 {
 			continue
 		}

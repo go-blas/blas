@@ -67,7 +67,7 @@ jobs:
           # windows lane ran lapack to the 30-minute limit and internal/ref to
           # 1670 s (2026-12-05). The full sweeps (no -short, no -race) run on
           # EVERY event, pull requests included, in the arch-native (amd64,
-          # arm64) and arch-386 lanes, in under 4 minutes; the 100% block gate
+          # arm64) and arch-386 lanes, in about 5 minutes; the 100% block gate
           # holds with -short.
           go test -race -short -timeout 30m -coverpkg="$COVERPKG" -coverprofile=cover.out ./...
           go tool cover -func=cover.out | tail -n 40

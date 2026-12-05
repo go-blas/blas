@@ -211,8 +211,9 @@ Transpose flags are case-insensitive, as in netlib (`blas.Transpose(n)` is
   the 100% block gate. The `arch-native` (amd64, arm64) and `arch-386` lanes
   run the whole suite (`go test ./...`, no `-short`, no `-race`: the full
   Laed4 grids, every Laed4Rough round, the large eigen sizes) on every event,
-  pull requests included. The eigen solvers also run once under `-race -short`
-  at n = 129, where their GEMM calls reach the parallel path.
+  pull requests included. Syevd also runs once under `-race -short` at
+  n = 129, where its GEMM calls (Laed3 and the blocked Ormtr) reach the
+  parallel path.
 
 ## Regenerating the assembly
 
