@@ -19,9 +19,13 @@ permissions:
 # A single `go test -coverpkg` run cannot reach every architecture's wrapper:
 # each GOARCH compiles exactly one gemm_<arch>.go. So:
 #   * the `test` gate runs the whole module, kernels included, on the amd64
-#     hosts (ubuntu, windows) and the arm64 host (macos) and holds it to 100% of
-#     the blocks: the API (blas, netlib), the checks, the reference ports and the
-#     driver, plus the one architecture's kernel wrapper that compiles there;
+#     hosts (ubuntu, windows) and the arm64 hosts (ubuntu-24.04-arm on every
+#     event; macos, sharded, on push to main, nightly and on demand, not on
+#     pull requests) and holds each to 100% of the blocks: the API (blas,
+#     netlib), the checks, the reference ports and the driver, plus the one
+#     architecture's kernel wrapper that compiles there. Each host's profile is
+#     gated on its own (no merge across hosts: only the sharded macOS lane
+#     merges, its own three profiles);
 #   * the generated Plan 9 assembly carries no Go statements, so it is not
 #     statement-covered. The per-arch jobs (arch-native, arch-qemu) regenerate
 #     the committed .s with go-asmgen and fail if it is stale, vet it (asmdecl
@@ -40,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -88,10 +92,13 @@ jobs:
   # Not on pull requests: the hosted macOS runner is the scarcest one and a
   # shard that never acquires it (cancelled, no step run) turned pull requests
   # red eleven times without a code defect. A pull request is held to the same
-  # 100% by the amd64 `test` lane; the arm64 wrapper is covered on main, nightly
-  # and on workflow_dispatch.
+  # 100% on arm64 by the `test (ubuntu-24.04-arm)` lane; the -race run on macOS
+  # is on main, nightly and workflow_dispatch.
   test-macos:
-    name: test shard ${{ matrix.shard }} (macos-latest)
+    # A static name: a skipped matrix job never expands `matrix.shard`, so a
+    # templated name showed up literally on pull requests. The shard is in
+    # the step name below.
+    name: test shards (macos-latest)
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
     strategy:
@@ -132,7 +139,7 @@ jobs:
         if: matrix.shard == 'rest'
       - run: go build ./...
         if: matrix.shard == 'rest'
-      - name: Test shard + coverage profile
+      - name: Test shard ${{ matrix.shard }} + coverage profile
         shell: bash
         run: |
           COVERPKG=$(go list ./... | paste -sd, -)
