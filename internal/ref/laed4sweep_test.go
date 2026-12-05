@@ -55,14 +55,28 @@ func laed4Dyadic[T Float](t *testing.T) {
 	// Every d(1) < ... < d(n) on a grid of eighths, z and rho powers of two.
 	zs := []float64{0.25, 0.5, 1, 2}
 	rhos := []float64{0.25, 0.5, 1, 2, 4}
-	for _, g := range [][2]int{{3, 4}, {4, 4}, {3, 8}, {5, 2}, {6, 2}} { // order, grid steps per unit
+	grids := [][2]int{{3, 4}, {4, 4}, {3, 8}, {5, 2}, {6, 2}} // order, grid steps per unit
+	if testing.Short() {
+		// The -race lanes run -short: the full sweep is 15 million Laed4 calls
+		// ({4,4} alone is half; 700 s of the 1670 s of internal/ref on
+		// Windows). The 100% gate needs {3,4} for most branches and {4,4} for
+		// one block only (laed.go, the Li Ren-Cang step of the last root), so
+		// there {4,4} runs the last root alone. The full sweep runs on the
+		// lanes that are not -short.
+		grids = [][2]int{{3, 4}, {4, 4}}
+	}
+	for _, g := range grids {
 		n, steps := g[0], g[1]
+		first := 1
+		if testing.Short() && n == 4 && steps == 4 {
+			first = n
+		}
 		d, z, delta := make([]T, n), make([]T, n), make([]T, n)
 		var gridD func(j int, last int)
 		var gridZ func(j int, rho T)
 		gridZ = func(j int, rho T) {
 			if j == n {
-				for i := 1; i <= n; i++ {
+				for i := first; i <= n; i++ {
 					Laed4(n, i, d, z, delta, rho)
 				}
 				return

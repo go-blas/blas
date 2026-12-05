@@ -794,7 +794,9 @@ no part in `Dgemm`, and the pure-Go `CPU` backend is slow by design.
   same unique integer as the paper's direct sum.
 - A backend that can compute the residues of all moduli in one submission
   implements the optional `BatchBackend` (`Residues`); `CPUBatch` is its
-  reference, and `Gemm` returns the same bits through it.
+  reference implementation. `Gemm` runs the plain `CPU` residues directly for
+  `CPUBatch{}` (ozaki.go, `be = cb.CPU`), not through `Residues`; a test pins
+  the two to the same bits.
 - The Metal backend exists as the separate module
   [go-blas/ozakimetal](https://github.com/go-blas/ozakimetal/blob/v0.2.0/README.md)
   (v0.2.0). Its README reports it measured 46-64x slower than Accelerate at

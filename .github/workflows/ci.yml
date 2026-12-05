@@ -63,7 +63,11 @@ jobs:
         shell: bash
         run: |
           COVERPKG=$(go list ./... | paste -sd, -)
-          go test -race -timeout 30m -coverpkg="$COVERPKG" -coverprofile=cover.out ./...
+          # -short: the sweeps sized for the race detector. Without it the
+          # windows lane ran lapack to the 30-minute limit and internal/ref to
+          # 1670 s (2026-12-05); the full sweeps run on the arch-native lanes,
+          # which are not -race, and the 100% block gate holds with -short.
+          go test -race -short -timeout 30m -coverpkg="$COVERPKG" -coverprofile=cover.out ./...
           go tool cover -func=cover.out | tail -n 40
           # Count the uncovered blocks: `go tool cover -func` rounds to one
           # decimal, and a gate on its total passed at 99.98% with two
@@ -145,7 +149,7 @@ jobs:
           COVERPKG=$(go list ./... | paste -sd, -)
           PKGS=$(cd internal/cmd && go run ./shards -shard ${{ matrix.shard }})
           echo "packages: $PKGS"
-          go test -race -timeout 45m -coverpkg="$COVERPKG" -coverprofile=cover-${{ matrix.shard }}.out $PKGS
+          go test -race -short -timeout 45m -coverpkg="$COVERPKG" -coverprofile=cover-${{ matrix.shard }}.out $PKGS
       - uses: actions/upload-artifact@v7
         with:
           name: cover-${{ matrix.shard }}

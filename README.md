@@ -159,7 +159,8 @@ Go, int32) is the first backend; `CPU16` (16-bit residues) and `CPUFP32` (a
 float32-accumulator model) test the other paths. A backend that can do the
 residues of all moduli in one submission (a GPU, from the scaled matrices
 uploaded once) implements the optional `BatchBackend` (`Residues`); `CPUBatch`
-is its reference, and `Gemm` returns the same bits through it. The CRT
+is its reference implementation (`Gemm` runs the plain `CPU` residues directly
+for `CPUBatch{}`; a tested equality, not a path through `Residues`). The CRT
 reconstruction is fixed-width (no allocation per entry) and bit-identical to the
 arbitrary-precision one. Inf and NaN are refused
 (`ErrNonFinite`); sizes are bounded before any allocation.
