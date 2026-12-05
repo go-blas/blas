@@ -816,6 +816,46 @@ returns.
     returns of `Lasq4`, which only non-monotone data trips) are held by a pinned
     count of the calls of `TestLasq4Cases` that return before choosing a shift.
 
+16. **The MRRR eigensolver (S3): `Ssyevr`/`Dsyevr`.** `internal/ref` gains the
+    LAPACK 3.12.0 ports `Larra`, `Larrb`, `Larrd`, `Larre`, `Larrf`,
+    `Larrj`, `Larrv`, `Stemr` and `Syevr` (generic over float32 and float64, every
+    Fortran product wrapped in `T(...)` against FMA fusion), ported exactly first as
+    the oracle; `lapack` and `netlib` export `Ssyevr`/`Dsyevr`
+    `(jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+    (m, info, err)`, `rng` being `lapack.Range` (`AllEigenvalues`, `ValueRange`,
+    `IndexRange`). Refusals: -8 (`vl >= vu`, NaN included, by `!(vu > vl)`), -9 and
+    -10 (`il`, `iu`), and the length checks (5, 13, 14, 16) by `check.SyevrLens`.
+    As in `dsyevr.f`, `Syevr` falls back to `Stebz` + `Stein` when `Stemr` fails
+    (info other than 0).
+
+    *A reference behaviour, not a defect.* `Stemr` returns info 22 (`Larrv` -2: `Larrf`
+    finds no RRR for a child in a tight cluster) on the tight-cluster family of
+    `TestStemr` (d alternating 1, 2; e = 1e-4 rand), n >= 42, and on the glued
+    Wilkinson n = 100. The LAPACK 3.11 `dstemr` (the `liblapack` of the oracle
+    environment, linked from a Fortran driver on the same matrices) returns info 22 on the
+    float64 cluster n = 63 and glued n = 100 matrices too; the float32 cases were
+    not run against `sstemr`. `TestStemr` counts those cases and checks every other
+    one, so the fallback cannot hide a failure elsewhere.
+
+    *Bounds (tested constants).* Residual `||AZ - Z L||_1 / (n ||A||_1 ulp)` and
+    orthogonality `||Z^T Z - I||_1 / (n ulp)`, each K at least 4 times the worst
+    measured. `TestSyevr` (random, graded, clustered, glued Wilkinson; RANGE A/V/I;
+    JOBZ N/V; both `uplo`; n = 0, 1, 2 and up to 40; `lapack` and `netlib`): worst
+    residual 3.9 (float64), 3.57 (float32), K = 20; orthogonality 45.2 (float64),
+    28.9 (float32), K = 200 and 120; eigenvalue error `<= kVal n ulp ||A||_1` plus
+    `abstol`, worst 2.64, K = 12. `TestStemr` alone, with no fallback: worst
+    residual 1.98 (float64), 1.85 (float32), K = 10; orthogonality 22.6 and 16.9,
+    K = 100.
+
+    *Departures from the reference:* none in the algorithms. The workspace is
+    allocated per call (as decision 13), and `ormtr`'s block size is the one of
+    decision 13 (`ref.SyevrOrmNB`; `netlib` mirrors it, `lapack` uses its own).
+    The `Lasq2` test hooks are documented as not safe under `t.Parallel`, and
+    `FuzzLasq2` now also scales the array by 10^-20 .. 10^20 to reach the
+    scaling and safe-minimum paths. `FuzzSyevr` (committed corpus under
+    `lapack/testdata/fuzz/FuzzSyevr`) covers the argument validation.
+    *Performance: deferred*, as decision 13.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):
