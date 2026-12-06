@@ -484,6 +484,9 @@ func lasq2Counts[T Float](t *testing.T, want [2]int) {
 }
 
 // lqSaveHooks restores every test hook of Lasq2 when the test ends, however it ends.
+// The hooks are package-level variables read by every call to Lasq2 (and by Larre,
+// through Dqds), with no synchronization: no test of this package may call
+// t.Parallel, and none that sets a hook may run beside another that calls Lasq2.
 func lqSaveHooks(t *testing.T) {
 	per, outer, bad, scale, try := Lasq2NbigPer, Lasq2Outer, lasq2BadSigma, lasqSafminScale, lasq3MaxTry
 	t.Cleanup(func() {

@@ -87,6 +87,17 @@ func fuzzLasq2[T float](t *testing.T, n8 uint8, seed uint64, flavor uint8) {
 			}
 		}
 	}
+	// The upper bits of flavor scale the whole array by 10^-20 .. 10^20, to reach the
+	// scaling and the safe-minimum paths, whatever the shape.
+	if e := int(flavor>>3)%41 - 20; e != 0 {
+		s := T(math.Pow(10, float64(e)))
+		for k := 0; k < 2*n-1; k++ {
+			z[k] *= s
+			if math.IsInf(float64(z[k]), 0) {
+				finite = false
+			}
+		}
+	}
 	var sum float64
 	for k := 0; k < 2*n-1; k++ {
 		sum += float64(z[k])

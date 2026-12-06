@@ -1,0 +1,13 @@
+go test fuzz v1
+byte('V')
+byte('V')
+byte('U')
+int8(4)
+int8(4)
+float64(NaN)
+float64(1)
+int8(1)
+int8(1)
+int8(4)
+uint8(2)
+uint64(13)

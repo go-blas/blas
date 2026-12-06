@@ -246,6 +246,63 @@ func syevd[T real](name string, kn *ref.Kern[T], jobz Jobz, up blas.Uplo, n int,
 	return ref.Syevd(kn, ormNB, jobz == EigenvaluesAndVectors, up == blas.Upper, n, a, lda, w), nil
 }
 
+// Range selects the eigenvalues Dsyevr finds, as the RANGE flag of DSYEVR.
+type Range byte
+
+const (
+	// AllEigenvalues is RANGE = 'A'.
+	AllEigenvalues Range = 'A'
+	// ValueRange is RANGE = 'V': the eigenvalues in the half-open interval (vl, vu].
+	ValueRange Range = 'V'
+	// IndexRange is RANGE = 'I': the il-th to the iu-th eigenvalues, 1-based, in
+	// increasing order.
+	IndexRange Range = 'I'
+)
+
+// Dsyevr computes the selected eigenvalues, and optionally the eigenvectors, of the
+// symmetric matrix a, as DSYEVR: the reduction to tridiagonal form (Dsytrd), then
+// for all of them Dsterf (eigenvalues alone) or the MRRR algorithm (DSTEMR, with
+// Dormtr applying the reflectors), for a part of them bisection (DSTEBZ) and, with
+// the eigenvectors, inverse iteration (DSTEIN), which is also the fallback when
+// DSTEMR fails. abstol is the absolute tolerance of the bisection. a is destroyed.
+// m is the number of eigenvalues found, w (n) holds them in increasing order, z
+// (ldz x m, ldz >= n) the eigenvectors, and isuppz (2 m) the support of those the
+// MRRR algorithm computed (the indices of the first and last nonzero components of
+// each, 1-based). info is 0, i > 0 when inverse iteration failed to converge for i
+// eigenvectors, or -p for an illegal parameter p, with err the *blas.ArgError.
+// Parameters: jobz 1, rng 2, uplo 3, n 4, a 5, lda 6, vl 7, vu 8, il 9, iu 10,
+// abstol 11, m 12 (the result), w 13, z 14, ldz 15, isuppz 16 (the reference's WORK,
+// LWORK, IWORK and LIWORK are allocated). vl and vu, for ValueRange, must satisfy
+// vu > vl (a NaN is refused); z and isuppz are checked, after the quick return
+// n = 0, against ldz*(cols-1)+n and 2 cols, cols = n (AllEigenvalues, ValueRange,
+// whose count is not known in advance) or iu-il+1 (IndexRange).
+func Dsyevr(jobz Jobz, rng Range, uplo blas.Uplo, n int, a []float64, lda int, vl, vu float64, il, iu int, abstol float64, w, z []float64, ldz int, isuppz []int) (m, info int, err error) {
+	return syevr("DSYEVR", dKern, jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+}
+
+// Ssyevr is Dsyevr in single precision (SSYEVR).
+func Ssyevr(jobz Jobz, rng Range, uplo blas.Uplo, n int, a []float32, lda int, vl, vu float32, il, iu int, abstol float32, w, z []float32, ldz int, isuppz []int) (m, info int, err error) {
+	return syevr("SSYEVR", sKern, jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+}
+
+func syevr[T real](name string, kn *ref.Kern[T], jobz Jobz, rng Range, up blas.Uplo, n int, a []T, lda int, vl, vu T, il, iu int, abstol T, w, z []T, ldz int, isuppz []int) (int, int, error) {
+	jobz = Jobz(check.Upper(byte(jobz)))
+	rng = Range(check.Upper(byte(rng)))
+	up = blas.Uplo(check.Upper(byte(up)))
+	if p := check.Syevr(byte(jobz), byte(rng), byte(up), n, lda, float64(vl), float64(vu), il, iu, ldz); p != 0 { // guard
+		return 0, -p, argErr(name, p)
+	}
+	if n == 0 { // guard
+		return 0, 0, nil
+	}
+	wantz := jobz == EigenvaluesAndVectors
+	if p := check.SyevrLens(wantz, byte(rng), n, lda, il, iu, ldz, len(a), len(w), len(z), len(isuppz)); p != 0 { // guard
+		return 0, -p, argErr(name, p)
+	}
+	m, info := ref.Syevr(kn, func(int) int { return ormNB }, wantz, byte(rng), up == blas.Upper, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+	return m, info, nil
+}
+
 // Dormtr overwrites the m x n matrix c with Q*C (side Left, trans NoTrans), Q**T*C
 // (Left, Trans), C*Q (Right, NoTrans) or C*Q**T (Right, Trans), as DORMTR, where Q
 // is the orthogonal matrix of order nq (m for Left, n for Right) that Dsytrd
