@@ -171,12 +171,12 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 		if irange == allrng || usedqd {
 			// dqds: approximate the extremal eigenvalues of the block.
 			tmp, tmp1, iinfo := Larrk(in, 1, gl, gu, d[ibegin-1:], e2[ibegin-1:], pivmin, rtl)
-			if iinfo != 0 {
+			if iinfo != 0 || failAt("larre:larrk-left") {
 				return nsplit, m, pivmin, vl, vu, -1
 			}
 			isleft = fmaxF(gl, T(tmp-tmp1)-T(T(hndrd*eps)*abs(T(tmp-tmp1))))
 			tmp, tmp1, iinfo = Larrk(in, in, gl, gu, d[ibegin-1:], e2[ibegin-1:], pivmin, rtl)
-			if iinfo != 0 {
+			if iinfo != 0 || failAt("larre:larrk-right") {
 				return nsplit, m, pivmin, vl, vu, -1
 			}
 			isrght = fminF(gu, T(tmp+tmp1)+T(T(hndrd*eps)*abs(T(tmp+tmp1))))
@@ -295,7 +295,7 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 				tau = T(2 * tau)
 			}
 		}
-		if !found {
+		if !found || failAt("larre:no-representation") {
 			return nsplit, m, pivmin, vl, vu, 2
 		}
 
@@ -325,7 +325,7 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 				work[i-1] = T(d[i-1] * T(e[i-1]*e[i-1]))
 			}
 			iinfo := Larrb(in, d[ibegin-1:], work[ibegin-1:], indl, indu, rtol1, rtol2, indl-1, w[wbegin-1:], wgap[wbegin-1:], werr[wbegin-1:], work[2*n:], iwork, pivmin, spdiam, in)
-			if iinfo != 0 {
+			if iinfo != 0 || failAt("larre:larrb") {
 				return nsplit, m, pivmin, vl, vu, -4
 			}
 			wgap[wend-1] = fmaxF(0, T(T(vu-sigma)-T(w[wend-1]+werr[wend-1])))
@@ -349,7 +349,7 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 				return nsplit, m, pivmin, vl, vu, -5
 			}
 			for i := 1; i <= in; i++ {
-				if work[i-1] < 0 {
+				if work[i-1] < 0 || failAt("larre:negative-dqds") {
 					return nsplit, m, pivmin, vl, vu, -6
 				}
 			}

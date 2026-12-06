@@ -78,8 +78,8 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 		iwork[4] = il - 1
 		iwork[5] = iu
 		_, iinfo := Laebz(3, itmax, n, 2, 2, atoli, rtoli, pivmin, d, e2, iwork[4:6], work[n:n+4], work[n+4:n+6], iwork[0:4])
-		if iinfo != 0 {
-			return 0, 0, 0, iinfo
+		if iinfo != 0 || failAt("larrd:indrng") {
+			return 0, 0, 0, max(iinfo, 1)
 		}
 		if iwork[5] == iu {
 			wl = work[n]
@@ -159,18 +159,17 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 		work[n+in] = gu
 		bd := d[ibegin-1 : iend]
 		be2 := e2[ibegin-1 : iend]
-		im, iinfo := Laebz(1, 0, in, in, 1, atoli, rtoli, pivmin, bd, be2, nil, work[n:n+2*in], work[n+2*in:n+3*in], iwork[0:2*in])
-		if iinfo != 0 {
-			return 0, 0, 0, iinfo
-		}
+		// Laebz job 1 only counts: it cannot fail, so its info (0) is not read
+		// (dlarrd.f tests it, dead code there too).
+		im, _ := Laebz(1, 0, in, in, 1, atoli, rtoli, pivmin, bd, be2, nil, work[n:n+2*in], work[n+2*in:n+3*in], iwork[0:2*in])
 		nwl += iwork[0]
 		nwu += iwork[in]
 		iwoff := m - iwork[0]
 		// Compute the eigenvalues.
 		itmax := itmaxFor(T(gu-gl)+pivmin, pivmin)
 		iout, iinfo := Laebz(2, itmax, in, in, 1, atoli, rtoli, pivmin, bd, be2, nil, work[n:n+2*in], work[n+2*in:n+3*in], iwork[0:2*in])
-		if iinfo != 0 {
-			return 0, 0, 0, iinfo
+		if iinfo != 0 || failAt("larrd:eigenvalues") {
+			return 0, 0, 0, max(iinfo, 1)
 		}
 		// Copy eigenvalues into w and iblock; -jblk marks the unconverged ones.
 		for j := 1; j <= iout; j++ {

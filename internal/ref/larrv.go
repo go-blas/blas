@@ -119,7 +119,7 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 		idone := 0
 		for idone < im {
 			// Protection against infinitely deep trees.
-			if ndepth > m {
+			if ndepth > m || failAt("larrv:depth") {
 				return -2
 			}
 			oldncl := nclus
@@ -293,14 +293,14 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 							wgap[windex-1] = gap
 							usedbs := false
 							usedrq := false
-							needbs := !tryrqc
+							needbs := !tryrqc || failAt("larrv:bisect-first") // the hook only reaches the Larrb refusal below
 							var bstres, bstw T
 							for {
 								if needbs {
 									usedbs = true
 									itmp1 := iwork[iindr+windex-1]
 									offset := indexw[wbegin-1] - 1
-									if Larrb(in, d[ibegin-1:], work[indlld+ibegin-2:], indeig, indeig, 0, T(2*eps), offset, work[wbegin-1:], wgap[wbegin-1:], werr[wbegin-1:], work[indwrk-1:], iwork[iindwk-1:], pivmin, spdiam, itmp1) != 0 {
+									if Larrb(in, d[ibegin-1:], work[indlld+ibegin-2:], indeig, indeig, 0, T(2*eps), offset, work[wbegin-1:], wgap[wbegin-1:], werr[wbegin-1:], work[indwrk-1:], iwork[iindwk-1:], pivmin, spdiam, itmp1) != 0 || failAt("larrv:larrb-single") {
 										return -3
 									}
 									lambda = work[windex-1]
