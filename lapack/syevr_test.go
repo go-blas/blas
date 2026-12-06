@@ -421,10 +421,24 @@ func TestSyevrRefusals(t *testing.T) {
 		{"z", 9, 3, 8, 6, -14},
 		{"isuppz", 9, 3, 9, 5, -16},
 	}
-	for _, c := range short {
-		_, info, err := lapack.Dsyevr('V', 'A', blas.Upper, 3, make([]float64, c.la), 3, 0, 0, 1, 3, 0, make([]float64, c.lw), make([]float64, c.lz), 3, make([]int, c.lp))
-		if info != c.want || err == nil {
-			t.Errorf("short %s: info %d err %v, want %d", c.name, info, err, c.want)
+	// Without the length guard the kernel indexes past the slice and panics; the
+	// recover turns that into an assertion failure naming the missing refusal.
+	for _, f := range []struct {
+		pkg string
+		fn  func(lapack.Jobz, lapack.Range, blas.Uplo, int, []float64, int, float64, float64, int, int, float64, []float64, []float64, int, []int) (int, int, error)
+	}{{"lapack", lapack.Dsyevr}, {"netlib", netlib.Dsyevr}} {
+		for _, c := range short {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("%s short %s: no refusal, panicked: %v", f.pkg, c.name, r)
+					}
+				}()
+				_, info, err := f.fn('V', 'A', blas.Upper, 3, make([]float64, c.la), 3, 0, 0, 1, 3, 0, make([]float64, c.lw), make([]float64, c.lz), 3, make([]int, c.lp))
+				if info != c.want || err == nil {
+					t.Errorf("%s short %s: info %d err %v, want %d", f.pkg, c.name, info, err, c.want)
+				}
+			}()
 		}
 	}
 	// A lower-case flag is accepted.
