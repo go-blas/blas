@@ -1,6 +1,9 @@
 package ref
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // TestLarrGuards calls the MRRR building blocks directly on the degenerate
 // inputs their refusal guards are there for (order 0, order 1, an argument the
@@ -178,6 +181,40 @@ func larrGuardsT[T Float](t *testing.T) {
 					t.Errorf("Stemr n=1 %s wantz=%v: z %v isuppz %v", s.name, wantz, z, isuppz)
 				}
 			})
+		}
+	}
+
+	// Order 1 with an eigenvalue of the size of pivmin (or zero): the answer is the
+	// interval test d > vl && d <= vu exactly, with no tolerance, as the reference's
+	// order-1 branch has it.
+	for _, d := range []T{pivmin / 2, -pivmin / 2, pivmin, -pivmin, 0, 2 * pivmin} {
+		for _, win := range [][2]T{{-1, 0}, {0, 1}, {-1, 1}, {d, 1}, {-1, d}, {d - pivmin/4, d + pivmin/4}, {d + pivmin/4, 1}, {-1, d - pivmin/4}} {
+			in := d > win[0] && d <= win[1]
+			name := fmt.Sprintf("d %g window %g", d, win)
+			noPanic(t, "Larrd tiny "+name, func() {
+				w, we, ib, ix := []T{T(sent)}, []T{T(sent)}, []int{sent}, []int{sent}
+				m, _, _, info := Larrd(2, true, 1, win[0], win[1], 0, 0, []T{d, d}, 1e-3, []T{d}, []T{0}, []T{0}, pivmin, 1, []int{1}, w, we, ib, ix, make([]T, 4), make([]int, 3))
+				if info != 0 || (m == 1) != in || in && w[0] != d || !in && w[0] != T(sent) {
+					t.Errorf("Larrd tiny %s: m %d info %d w %v", name, m, info, w)
+				}
+			})
+			noPanic(t, "Larre tiny "+name, func() {
+				w, we, wg := []T{T(sent)}, []T{T(sent)}, []T{T(sent)}
+				ib, ix := []int{sent}, []int{sent}
+				_, m, _, _, _, info := Larre('V', 1, win[0], win[1], 0, 0, []T{d}, []T{T(sent)}, []T{0}, 1e-3, 1e-3, 1e-3, []int{sent}, w, we, wg, ib, ix, []T{T(sent), T(sent)}, make([]T, 8), make([]int, 8))
+				if info != 0 || (m == 1) != in || in && w[0] != d || !in && w[0] != T(sent) {
+					t.Errorf("Larre tiny %s: m %d info %d w %v", name, m, info, w)
+				}
+			})
+			for _, wantz := range []bool{true, false} {
+				noPanic(t, "Stemr tiny "+name, func() {
+					w, z, isuppz := []T{T(sent)}, []T{T(sent)}, []int{-sent, -sent}
+					m, info := Stemr(wantz, 'V', 1, []T{d}, []T{0}, win[0], win[1], 0, 0, w, z, 1, isuppz, false)
+					if info != 0 || (m == 1) != in || in && w[0] != d || !in && w[0] != T(sent) {
+						t.Errorf("Stemr tiny %s wantz=%v: m %d info %d w %v", name, wantz, m, info, w)
+					}
+				})
+			}
 		}
 	}
 

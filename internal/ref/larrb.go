@@ -1,11 +1,19 @@
 package ref
 
+// widenMax bounds the interval-widening loops of Larrb (see there).
+const widenMax = 4096
+
 // Larrb is xLARRB (dlarrb.f): given the relatively robust representation
 // L D L^T (d, lld = L*L*D), the eigenvalue approximations w(ifirst-offset ..
 // ilast-offset) with error bounds werr are refined by bisection (with the
 // Sturm count Laneg at twist index twist) until their relative width is below
 // rtol1*gap or rtol2*|w|; wgap is updated. work (2n) and iwork (2n) are
-// scratch. info is always 0.
+// scratch. info is 0, or -1 for a departure from the reference: the two loops
+// that widen [left, right] until it holds the wanted eigenvalue are unbounded
+// in dlarrb.f, and spin forever when the representation holds a NaN (the
+// Sturm count then never reaches the wanted side); here they stop after
+// widenMax doublings of the step, which a finite representation needs at most
+// ~2100 of (exponent range of float64), and report -1.
 func Larrb[T Float](n int, d, lld []T, ifirst, ilast int, rtol1, rtol2 T, offset int, w, wgap, werr, work []T, iwork []int, pivmin, spdiam T, twist int) (info int) {
 	if n <= 0 {
 		return 0
@@ -32,24 +40,28 @@ func Larrb[T Float](n int, d, lld []T, ifirst, ilast int, rtol1, rtol2 T, offset
 		// Make sure that [left,right] contains the desired eigenvalue.
 		back := werr[ii-1]
 		var negcnt int
-		for {
+		widened := true
+		for k := 0; k <= widenMax; k++ {
 			negcnt = Laneg(n, d, lld, left, pivmin, r)
-			if negcnt > i-1 {
-				left -= back
-				back = T(2 * back)
-				continue
+			if negcnt <= i-1 {
+				break
 			}
-			break
+			left -= back
+			back = T(2 * back)
+			widened = k < widenMax
 		}
 		back = werr[ii-1]
-		for {
+		for k := 0; k <= widenMax; k++ {
 			negcnt = Laneg(n, d, lld, right, pivmin, r)
-			if negcnt < i {
-				right += back
-				back = T(2 * back)
-				continue
+			if negcnt >= i {
+				break
 			}
-			break
+			right += back
+			back = T(2 * back)
+			widened = widened && k < widenMax
+		}
+		if !widened {
+			return -1
 		}
 		width := T(0.5) * abs(left-right)
 		tmp := fmaxF(abs(left), abs(right))
