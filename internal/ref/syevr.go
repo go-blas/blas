@@ -141,6 +141,14 @@ func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, wantz bool, rng byte
 		if wantz {
 			ifail := make([]int, n)
 			info = Stein(n, d, e, m, w, iblock, isplit, z, ldz, ifail)
+			if info < 0 {
+				// A departure: dsyevr.f passes DSTEIN's negative INFO through
+				// (after its XERBLA message). Only a non-finite matrix gets
+				// here (Stebz then returns blocks out of order); it is reported
+				// as the failure of all the m eigenvectors, so that a negative
+				// info remains the sign of an illegal argument.
+				info = max(m, 1)
+			}
 			if m > 0 {
 				Ormtr(kn, ormNB(m), true, upper, true, n, m, a, lda, tau, z, ldz)
 			}
@@ -150,7 +158,9 @@ func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, wantz bool, rng byte
 	if iscale {
 		imax := m
 		if info != 0 {
-			imax = info - 1
+			// A departure: dsyevr.f has IMAX = INFO - 1, which exceeds m (and
+			// w) when Stebz fails with info > m.
+			imax = max(0, min(m, info-1))
 		}
 		Scal(imax, T(1/sigma), w, 1)
 	}

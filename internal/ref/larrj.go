@@ -21,7 +21,10 @@ func larrjCount[T Float](n int, d, e2 []T, s T) int {
 // ilast-offset) of the symmetric tridiagonal matrix (d, e2 = squared
 // off-diagonal), with error bounds werr, are refined by bisection until their
 // relative width is below rtol. work (2n) and iwork (2n) are scratch. info is
-// always 0.
+// 0, or -1 for a departure from the reference: the two loops that widen
+// [left, right] until it holds the wanted eigenvalue are unbounded in
+// dlarrj.f and spin forever on a NaN (the Sturm count never reaches the wanted
+// side); here they stop after widenMax doublings (see Larrb) and report -1.
 func Larrj[T Float](n int, d, e2 []T, ifirst, ilast int, rtol T, offset int, w, werr, work []T, iwork []int, pivmin, spdiam T) (info int) {
 	if n <= 0 {
 		return 0
@@ -51,24 +54,31 @@ func Larrj[T Float](n int, d, e2 []T, ifirst, ilast int, rtol T, offset int, w, 
 			prev = i
 			fac := T(1)
 			var cnt int
-			for {
+			widened := true
+			for k := 0; k <= widenMax; k++ {
 				cnt = larrjCount(n, d, e2, left)
-				if cnt > i-1 {
-					left -= T(werr[ii-1] * fac)
-					fac = T(2 * fac)
-					continue
+				if cnt <= i-1 {
+					break
 				}
-				break
+				left -= T(werr[ii-1] * fac)
+				fac = T(2 * fac)
+				widened = k < widenMax
 			}
 			fac = 1
-			for {
+			for k := 0; k <= widenMax; k++ {
 				cnt = larrjCount(n, d, e2, right)
-				if cnt < i {
-					right += T(werr[ii-1] * fac)
-					fac = T(2 * fac)
-					continue
+				if cnt >= i {
+					break
 				}
-				break
+				right += T(werr[ii-1] * fac)
+				fac = T(2 * fac)
+				widened = widened && k < widenMax
+			}
+			if failAt("larrj:forced") {
+				widened = false
+			}
+			if !widened {
+				return -1
 			}
 			nint++
 			iwork[k-2] = i + 1

@@ -461,6 +461,10 @@ func FuzzSyevr(f *testing.F) {
 	f.Add(byte('V'), byte('I'), byte('U'), int8(6), int8(7), 0.0, 0.0, int8(2), int8(4), int8(6), uint8(0), uint64(3))
 	f.Add(byte('V'), byte('V'), byte('L'), int8(4), int8(4), math.NaN(), 1.0, int8(1), int8(1), int8(4), uint8(0), uint64(4))
 	f.Add(byte('V'), byte('A'), byte('U'), int8(4), int8(4), 0.0, 0.0, int8(1), int8(1), int8(4), uint8(3), uint64(5))
+	// The two matrices that crashed the rescale after a failed Stebz.
+	f.Add(byte('N'), byte('I'), byte('U'), int8(2), int8(2), 0.0, 0.0, int8(2), int8(2), int8(2), uint8(16), uint64(1)<<32|7)
+	f.Add(byte('V'), byte('A'), byte('U'), int8(2), int8(2), 0.0, 0.0, int8(1), int8(2), int8(2), uint8(32), uint64(1)<<32|9)
+	f.Add(byte('V'), byte('A'), byte('U'), int8(3), int8(3), 0.0, 0.0, int8(1), int8(3), int8(3), uint8(16), uint64(2))
 	f.Add(byte('x'), byte('i'), byte('l'), int8(-1), int8(0), 5.0, 1.0, int8(-3), int8(99), int8(0), uint8(1), uint64(6))
 	f.Fuzz(func(t *testing.T, jobz, rng, uplo byte, n8, lda8 int8, vl, vu float64, il8, iu8, ldz8 int8, short uint8, seed uint64) {
 		n := int(n8) % 12
@@ -468,13 +472,32 @@ func FuzzSyevr(f *testing.F) {
 		r := newRNG(seed)
 		sz := func(k int) int { return max(k-int(short&3)*(1+int(short>>2)%2), 0) }
 		a := make([]float64, sz(max(lda, 1)*max(n, 1)))
+		// Entries: finite in [-1, 1], or (by the seed) NaN, +-Inf, huge or tiny.
+		special := []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1e307, -1e307, 1e-307, 1e-320, 3e38, 1e-40}
 		for i := range a {
 			a[i] = 2*r.Float64() - 1
+			if k := r.Uint64(); k%7 == 0 {
+				a[i] = special[(k>>8)%uint64(len(special))]
+			} else if k%7 == 1 {
+				a[i] *= special[3+(k>>8)%6]
+			}
 		}
+		// Bits 4-5 of short pick a fixed matrix, the two that once crashed
+		// Syevr (index out of range after a failed Stebz): 1 is {1,0,0,+Inf},
+		// 2 is 1e307 throughout (+Inf in float32).
+		switch (short >> 4) & 3 {
+		case 1:
+			copy(a, []float64{1, 0, 0, math.Inf(1)})
+		case 2:
+			for i := range a {
+				a[i] = 1e307
+			}
+		}
+		abstol := []float64{0, 1e-3, 1e-12, -1, math.NaN(), 1e300}[(seed>>32)%6]
 		w := make([]float64, sz(max(n, 0)))
 		z := make([]float64, sz(max(ldz, 1)*max(n, 1)))
 		isuppz := make([]int, sz(2*max(n, 0)))
-		m, info, err := lapack.Dsyevr(lapack.Jobz(jobz), lapack.Range(rng), blas.Uplo(uplo), n, a, lda, vl, vu, il, iu, 0, w, z, ldz, isuppz)
+		m, info, err := lapack.Dsyevr(lapack.Jobz(jobz), lapack.Range(rng), blas.Uplo(uplo), n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
 		if (info < 0) != (err != nil) {
 			t.Fatalf("info %d, err %v", info, err)
 		}
@@ -493,7 +516,7 @@ func FuzzSyevr(f *testing.F) {
 			}
 		}
 		a32 := make([]float32, len(a))
-		_, info32, err32 := lapack.Ssyevr(lapack.Jobz(jobz), lapack.Range(rng), blas.Uplo(uplo), n, a32, lda, float32(vl), float32(vu), il, iu, 0, make([]float32, len(w)), make([]float32, len(z)), ldz, make([]int, len(isuppz)))
+		_, info32, err32 := lapack.Ssyevr(lapack.Jobz(jobz), lapack.Range(rng), blas.Uplo(uplo), n, a32, lda, float32(vl), float32(vu), il, iu, float32(abstol), make([]float32, len(w)), make([]float32, len(z)), ldz, make([]int, len(isuppz)))
 		if (info32 < 0) != (err32 != nil) {
 			t.Fatalf("single: info %d, err %v", info32, err32)
 		}

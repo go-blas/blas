@@ -222,7 +222,9 @@ func Stemr[T Float](wantz bool, rng byte, n int, d, e []T, vl, vu T, il, iu int,
 				ifirst := iwork[iindw+wbegin-2]
 				ilast := iwork[iindw+wend-2]
 				rtol2 = T(4 * eps)
-				Larrj(in, work[indd+ibegin-2:], work[inde2+ibegin-2:], ifirst, ilast, rtol2, offset, w[wbegin-1:], work[inderr+wbegin-2:], work[indwrk-1:], iwork[iindwk-1:], pivmin, tnrm)
+				if Larrj(in, work[indd+ibegin-2:], work[inde2+ibegin-2:], ifirst, ilast, rtol2, offset, w[wbegin-1:], work[inderr+wbegin-2:], work[indwrk-1:], iwork[iindwk-1:], pivmin, tnrm) != 0 {
+					return m, 30 // a departure: dlarrj.f cannot fail (see Larrj)
+				}
 				ibegin = iend + 1
 				wbegin = wend + 1
 			}

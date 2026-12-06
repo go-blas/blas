@@ -847,7 +847,24 @@ returns.
     residual 1.98 (float64), 1.85 (float32), K = 10; orthogonality 22.6 and 16.9,
     K = 100.
 
-    *Departures from the reference:* none in the algorithms. The workspace is
+    *Departures from the reference,* all on input the reference loops or
+    crashes on (a NaN or an infinity), none on finite well-posed input:
+    (1) `Larrb` and `Larrj`: the two loops that widen `[left, right]` until it
+    holds the wanted eigenvalue are unbounded in `dlarrb.f`/`dlarrj.f` and spin
+    forever on a NaN; they stop after `widenMax` (4096) doublings of the step (a
+    finite matrix needs at most about 2100, the exponent range of float64) and
+    return -1. `Larrv` turns `Larrb`'s -1 into its failure code 23 (as before,
+    a `Stemr` info 20+3); `Stemr` turns `Larrj`'s into info 30, so `Syevr` falls
+    back to Stebz + Stein, as for any `Stemr` failure. (2) `Dsyevr`/`Ssyevr`
+    refuse a NaN `vl` or `vu` for RANGE 'V' (`dsyevr.f` accepts it, `VU.LE.VL`
+    being false for a NaN). (3) `IMAX` of the rescale of the eigenvalues is
+    `min(m, info-1)`, not `info-1`: after a failed Stebz `info` can exceed `m`
+    and the reference indexes `w` out of range. (4) A negative `info` from
+    Stein (the reference passes it through with an XERBLA message; it happens
+    only on a non-finite matrix, Stebz returning its blocks out of order) is
+    reported as the failure of all `m` eigenvectors, so a negative `info`
+    stays the sign of an illegal argument. The `failAt` seams (`larrj:forced`
+    among them) are test-only. The workspace is
     allocated per call (as decision 13), and `ormtr`'s block size is the one of
     decision 13 (`ref.SyevrOrmNB`; `netlib` mirrors it, `lapack` uses its own).
     The `Lasq2` test hooks are documented as not safe under `t.Parallel`, and

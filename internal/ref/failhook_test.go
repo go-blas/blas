@@ -10,6 +10,44 @@ func setFailHook(t *testing.T, f func(site string) bool) {
 	t.Cleanup(func() { failHook = old })
 }
 
+// TestStemrLarrjRefusal: the widening of Larrj failing (forced) makes Stemr
+// return info 30, which Syevr answers with the Stebz + Stein fallback; unforced,
+// the same call (tryrac, so that Larrj runs) succeeds.
+func TestStemrLarrjRefusal(t *testing.T) {
+	t.Run("float64", stemrLarrjT[float64])
+	t.Run("float32", stemrLarrjT[float32])
+}
+
+func stemrLarrjT[T Float](t *testing.T) {
+	const n = 8
+	run := func(force bool) (info int, seen bool) {
+		setFailHook(t, func(site string) bool {
+			if site == "larrj:forced" {
+				seen = true
+				return force
+			}
+			return false
+		})
+		d := make([]T, n)
+		e := make([]T, n)
+		for i := range d {
+			d[i] = T(i + 1)
+			e[i] = 0.5
+		}
+		e[n-1] = 0
+		w := make([]T, n)
+		z := make([]T, n*n)
+		_, info = Stemr(true, 'A', n, d, e, 0, 0, 1, n, w, z, n, make([]int, 2*n), true)
+		return
+	}
+	if info, seen := run(false); !seen || info != 0 {
+		t.Errorf("unforced: info %d (Larrj widened %v), want 0 and true", info, seen)
+	}
+	if info, _ := run(true); info != 30 {
+		t.Errorf("forced: info %d, want 30", info)
+	}
+}
+
 // TestStemrForcedRefusals forces each refusal guard of the MRRR core in turn and
 // asserts the code Stemr then returns; without the force the same call
 // succeeds, so each guard is the only cause of the refusal.
