@@ -360,9 +360,10 @@ func syevrOne[T float](t *testing.T, im syevrImpl[T], prec string, m []float64, 
 	}
 }
 
-// TestSyevrRefusals: the illegal parameters, in the reference's order, and the
-// rejection of a NaN or an empty interval.
-func TestSyevrRefusals(t *testing.T) {
+// TestSyevrArgErrors: the illegal parameters, in the reference's order, and the
+// rejection of a NaN or an empty interval. (The name ends in "Errors": the fast
+// phase of cmd/guardmut selects the argument-check tests by that suffix.)
+func TestSyevrArgErrors(t *testing.T) {
 	nan := math.NaN()
 	cases := []struct {
 		name            string

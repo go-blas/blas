@@ -235,6 +235,12 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 			}
 			m = m - im + 1
 		}
+		if failAt("larrd:undiscarded") {
+			idiscl, idiscu = 1, 1 // as if the extras had not all been found
+		}
+		if failAt("larrd:overcount") {
+			idiscl = -1 // as if fewer than il-1 eigenvalues lay below wl
+		}
 		if idiscl > 0 || idiscu > 0 {
 			// Bad arithmetic: kill off the smallest idiscl / largest idiscu.
 			if idiscl > 0 {

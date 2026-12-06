@@ -145,15 +145,10 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 				oldlst := iwork[j-1]
 				if ndepth > 0 {
 					// Retrieve the RRR of the cluster from Z.
-					if full {
-						j = wbegin + oldfst - 1
-					} else if wbegin+oldfst-1 < dol {
-						j = dol - 1
-					} else if wbegin+oldfst-1 > dou {
-						j = dou
-					} else {
-						j = wbegin + oldfst - 1
-					}
+					// The column of the cluster's first eigenvalue, clamped to dol-1..dou
+					// (the reference's four-way choice; a cluster beginning after dou
+					// is skipped above, so only the lower clamp ever acts).
+					j = min(max(wbegin+oldfst-1, dol-1), dou)
 					copy(d[ibegin-1:ibegin-1+in], z[(ibegin-1)+(j-1)*ldz:])
 					copy(l[ibegin-1:ibegin-1+in-1], z[(ibegin-1)+j*ldz:])
 					sigma = z[(iend-1)+j*ldz]
@@ -346,6 +341,9 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 									} else {
 										needbs = true
 									}
+									if failAt("larrv:maxitr") {
+										iter = maxitr + 1 // as if the iteration had run out of tries
+									}
 									if right-left < T(rqtol*abs(lambda)) {
 										usedbs = true
 										continue
@@ -369,6 +367,9 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 								work[windex-1] = lambda
 								// FP-vector support with respect to the whole
 								// matrix.
+								if failAt("larrv:earlier-wider") {
+									isupmn, isupmx = 1, in // as if an earlier iterate had filled the whole block
+								}
 								isuppz[2*windex-2] += oldien
 								isuppz[2*windex-1] += oldien
 								zfrom := isuppz[2*windex-2]

@@ -2,11 +2,12 @@ package check
 
 import "testing"
 
-// TestSyevrLensBoundaries pins every slice-length refusal of SyevrLens at the
+// TestSyevrLensErrors pins every slice-length refusal of SyevrLens at the
 // exact boundary: one element short is refused with the parameter's number, the
 // exact length is accepted. (A guard whose only witness is an out-of-range
-// panic downstream is not covered.)
-func TestSyevrLensBoundaries(t *testing.T) {
+// panic downstream is not covered. The name ends in "Errors": the fast phase of
+// cmd/guardmut selects the argument-check tests by that suffix.)
+func TestSyevrLensErrors(t *testing.T) {
 	const n, lda, ldz = 4, 5, 6
 	needA := lda*(n-1) + n
 	needZ := func(cols int) int { return ldz*(cols-1) + n }

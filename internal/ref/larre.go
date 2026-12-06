@@ -281,6 +281,9 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 			norep := dmax > T(maxgrowth*spdiam)
 			if usedqd && !norep {
 				for i := 1; i <= in; i++ {
+					if failAt("larre:wrong-sign") {
+						work[i-1] = -sgndef // a pivot of the sign the representation must not have
+					}
 					if T(sgndef*work[i-1]) < 0 {
 						norep = true
 					}
@@ -354,7 +357,11 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 			}
 			work[2*in-2] = abs(d[iend-1])
 			work[2*in-1] = 0
-			if Lasq2(in, work) != 0 {
+			qinfo := Lasq2(in, work)
+			if failAt("larre:dqds") {
+				qinfo = 1
+			}
+			if qinfo != 0 {
 				return nsplit, m, pivmin, vl, vu, -5
 			}
 			for i := 1; i <= in; i++ {
