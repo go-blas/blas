@@ -32,7 +32,6 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 	case irange == indrng && (iu < min(n, il) || iu > n):
 		return 0, 0, 0, -7
 	}
-	ncnvrg := false
 	toofew := false
 	if irange == indrng && il == 1 && iu == n {
 		irange = allrng
@@ -181,13 +180,10 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 		for j := 1; j <= iout; j++ {
 			tmp1 := T(0.5) * (work[j+n-1] + work[j+in+n-1])
 			tmp2 := T(0.5) * abs(work[j+n-1]-work[j+in+n-1])
-			var ib int
-			if j > iout-iinfo {
-				ncnvrg = true
-				ib = -jblk
-			} else {
-				ib = jblk
-			}
+			// The reference tests j > iout-iinfo here to flag an unconverged
+			// interval (-jblk, ncnvrg), but iinfo is 0 after the return above,
+			// so the branch is dead and is not ported: the guard is its only trace.
+			ib := jblk
 			for je := iwork[j-1] + 1 + iwoff; je <= iwork[j+in-1]+iwoff; je++ {
 				w[je-1] = tmp1
 				werr[je-1] = tmp2
@@ -313,9 +309,6 @@ func Larrd[T Float](irange int, byBlock bool, n int, vl, vu T, il, iu int, gers 
 		}
 	}
 	info = 0
-	if ncnvrg {
-		info++
-	}
 	if toofew {
 		info += 2
 	}

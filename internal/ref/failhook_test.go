@@ -40,8 +40,11 @@ func stemrForcedT[T Float](t *testing.T) {
 		run := func(force bool) (info int, seen bool) {
 			setFailHook(t, func(site string) bool {
 				if site == c.site {
+					// One shot: a refusal removed from the code must end in a wrong
+					// answer, never in a loop that the forcing keeps feeding.
+					first := !seen
 					seen = true
-					return force
+					return force && first
 				}
 				return site == c.also
 			})
