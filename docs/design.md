@@ -853,9 +853,12 @@ returns.
     holds the wanted eigenvalue are unbounded in `dlarrb.f`/`dlarrj.f` and spin
     forever on a NaN; they stop after `widenMax` (4096) doublings of the step (a
     finite matrix needs at most about 2100, the exponent range of float64) and
-    return -1. `Larrv` turns `Larrb`'s -1 into its failure code 23 (as before,
-    a `Stemr` info 20+3); `Stemr` turns `Larrj`'s into info 30, so `Syevr` falls
-    back to Stebz + Stein, as for any `Stemr` failure. (2) `Dsyevr`/`Ssyevr`
+    return -1. A `Larrb` -1 reaches `Stemr` as info 14 (`Larre` turns it into
+    -4, `larre.go:341`, and `Stemr` adds 10, `stemr.go:184`), as info 21
+    (`larrv.go:171` returns it as is, `stemr.go:192-195` adds 20, as
+    `dlarrv.f:590` does) or as info 23 (`larrv.go:304` returns -3), not 23
+    alone; `Stemr` turns `Larrj`'s into info 30, so `Syevr` falls back to
+    Stebz + Stein, as for any `Stemr` failure. (2) `Dsyevr`/`Ssyevr`
     refuse a NaN `vl` or `vu` for RANGE 'V' (`dsyevr.f` accepts it, `VU.LE.VL`
     being false for a NaN). (3) `IMAX` of the rescale of the eigenvalues is
     `min(m, info-1)`, not `info-1`: after a failed Stebz `info` can exceed `m`
