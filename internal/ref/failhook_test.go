@@ -32,10 +32,10 @@ func stemrForcedT[T Float](t *testing.T) {
 		{"larre:larrk-left", "", 'A', true, 11},
 		{"larre:larrk-right", "", 'A', true, 11},
 		{"larre:no-representation", "", 'A', true, 12},
-		{"larre:larrb", "", 'I', true, 14},
+		{"larrb:forced", "", 'I', true, 14},
 		{"larre:negative-dqds", "", 'A', true, 16},
 		{"larrv:depth", "", 'A', true, 22},
-		{"larrv:larrb-single", "larrv:bisect-first", 'A', true, 23},
+		{"larrb:forced", "larrv:bisect-first", 'A', true, 23},
 	} {
 		run := func(force bool) (info int, seen bool) {
 			setFailHook(t, func(site string) bool {

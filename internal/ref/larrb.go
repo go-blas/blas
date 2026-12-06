@@ -60,6 +60,9 @@ func Larrb[T Float](n int, d, lld []T, ifirst, ilast int, rtol1, rtol2 T, offset
 			back = T(2 * back)
 			widened = widened && k < widenMax
 		}
+		if failAt("larrb:forced") {
+			widened = false
+		}
 		if !widened {
 			return -1
 		}
