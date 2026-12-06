@@ -119,12 +119,14 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 		idone := 0
 		for idone < im {
 			// Protection against infinitely deep trees.
+			depth := ndepth
 			if failAt("larrv:depth") {
 				ndepth = m + 1
 			}
 			if ndepth > m {
 				return -2
 			}
+			ndepth = depth // only the test seam changes it above
 			oldncl := nclus
 			nclus = 0
 			parity = 1 - parity
