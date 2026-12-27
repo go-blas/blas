@@ -12,6 +12,9 @@ import "math"
 // RMIN. Below it, a subset of the spectrum (Stebz, Stein) is wrong far beyond the
 // error bound. So the default path brings anrm into [1, 2) by a power of two,
 // which is exact, whenever anrm is below that threshold or above RMAX.
+//
+// Above that threshold the inverse iteration of dstein.f still depends on the
+// scale, block by block; that is dealt with per block, in stein.go.
 
 // syevrScaleExp returns k such that anrm*2**k is in [1, 2) when the default path
 // must scale the matrix, and 0 when it need not (or anrm is zero or not finite).

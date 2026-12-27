@@ -159,11 +159,30 @@ func syevrPicks[T float](exact []*big.Float, bound *big.Float, exactDiag bool) [
 // a matrix whose largest |a(i,j)| is below floor is outside the domain of syevr
 // and is left to TestSyevrNetlibDomain.
 func syevrOracleT[T float](t *testing.T, syevr syevrFn[T], floor float64) {
+	syevrOracleRun(t, syevr, floor, syevrRun{
+		sizes:  syevdSizes(),
+		kinds:  syevdKinds,
+		scales: scales[T](),
+		jobzs:  []lapack.Jobz{lapack.EigenvaluesOnly, lapack.EigenvaluesAndVectors},
+	})
+}
+
+// syevrRun is what a pass of the oracle goes over. scales are taken in turn; with
+// scaledAbstol every selection is also run with abstol 4 n ulp times the scale.
+type syevrRun struct {
+	sizes        []int
+	kinds        func(n int) []string
+	scales       []float64
+	jobzs        []lapack.Jobz
+	scaledAbstol bool
+}
+
+func syevrOracleRun[T float](t *testing.T, syevr syevrFn[T], floor float64, run syevrRun) {
 	rng := newRNG(43)
-	sc := scales[T]()
+	sc := run.scales
 	idx := 0
-	for _, n := range syevdSizes() {
-		for _, kind := range syevdKinds(n) {
+	for _, n := range run.sizes {
+		for _, kind := range run.kinds(n) {
 			// The dense oracle (Jacobi) is run up to 33, as for Syevd.
 			if n == 0 || (n > 33 && kind[:5] != "trid/") {
 				continue
@@ -228,11 +247,11 @@ func syevrOracleT[T float](t *testing.T, syevr syevrFn[T], floor float64) {
 					}
 					abstols := []float64{0}
 					// Above 2 n eps, Stemr no longer tries for relative accuracy.
-					if p.rng == lapack.AllEigenvalues && s == 1 {
-						abstols = append(abstols, 4*float64(n)*ulpOf[T]())
+					if run.scaledAbstol || p.rng == lapack.AllEigenvalues && s == 1 {
+						abstols = append(abstols, 4*float64(n)*ulpOf[T]()*s)
 					}
 					for _, abstol := range abstols {
-						for _, jobz := range []lapack.Jobz{lapack.EigenvaluesOnly, lapack.EigenvaluesAndVectors} {
+						for _, jobz := range run.jobzs {
 							sel := p.name + "/" + string(jobz)
 							a := clone(a0)
 							w, z := make([]T, n), make([]T, n*(n+1))

@@ -178,14 +178,17 @@ func syevd[T ref.Float](name string, jobz lapack.Jobz, up blas.Uplo, n int, a []
 // symmetric matrix, by the MRRR algorithm or bisection and inverse iteration. See
 // lapack.Dsyevr for the arguments.
 //
-// The scaling is the reference's, and so is its domain: for a part of the
-// spectrum (ValueRange, or IndexRange short of 1..n) the results are accurate
-// only when the largest |a(i,j)| is at least sqrt(safmin)/eps, 2**-459 (about
-// 6.7e-139) in float64 and 2**-40 (about 9.1e-13) in float32. Below it the split
-// criterion of DSTEBZ (dstebz.f:422) drops couplings that matter: an eigenvalue
-// can be wrong by orders of magnitude more than the error bound, and a
-// ValueRange can return another number of them, with info = 0, as Reference-LAPACK
-// 3.12.0 does. lapack.Dsyevr has no such limit.
+// The scaling is the reference's, and so is its domain. For a part of the
+// spectrum (ValueRange, or IndexRange short of 1..n) it is necessary that the
+// largest |a(i,j)| be at least sqrt(safmin)/eps, 2**-459 (about 6.7e-139) in
+// float64 and 2**-40 (about 9.1e-13) in float32. Below it the split criterion of
+// DSTEBZ (dstebz.f:422) drops couplings that matter: an eigenvalue can be wrong
+// by orders of magnitude more than the error bound, and a ValueRange can return
+// another number of them, with info = 0, as Reference-LAPACK 3.12.0 does. That
+// condition is not sufficient for eigenvectors: the stopping test of DSTEIN has
+// an absolute floor (dstein.f:371), so inverse iteration can fail to converge
+// (info > 0) on a tridiagonal block of norm below 1, far above the threshold
+// too, as SSYEVR 3.12.0 does. lapack.Dsyevr has neither limit.
 func Dsyevr(jobz lapack.Jobz, rng lapack.Range, uplo blas.Uplo, n int, a []float64, lda int, vl, vu float64, il, iu int, abstol float64, w, z []float64, ldz int, isuppz []int) (m, info int, err error) {
 	return syevr("DSYEVR", jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
 }

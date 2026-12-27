@@ -271,7 +271,8 @@ const (
 // reference's RMAX is brought into [1, 2) by a power of two, where DSYEVR scales
 // only to sqrt(safmin/eps) and then loses the accuracy of a part of the spectrum
 // (netlib.Dsyevr keeps that behaviour). All the m eigenvalues are scaled back,
-// also when info > 0.
+// also when info > 0. And DSTEIN's iteration runs on each block of norm below 1
+// scaled the same way, its stopping test having an absolute floor (dstein.f:371).
 // m is the number of eigenvalues found, w (n) holds them in increasing order, z
 // (ldz x m, ldz >= n) the eigenvectors, and isuppz (2 m) the support of those the
 // MRRR algorithm computed (the indices of the first and last nonzero components of

@@ -39,8 +39,11 @@ func SyevrOrmNB(n, ncols int) int {
 // seam, netlib SyevrOrmNB(n, ncols), the size the reference ends with.
 //
 // refScale keeps the scaling of dsyevr.f, with its domain: a part of the spectrum
-// is accurate only when the largest entry of a is at least sqrt(safmin)/eps. It is
-// what netlib asks for; otherwise the scaling is that of syevr_scale.go.
+// is accurate only when the largest entry of a is at least sqrt(safmin)/eps, and
+// even then, with wantz, inverse iteration may fail (info > 0) on a block of the
+// tridiagonal matrix whose norm is below 1 (see Stein). It is what netlib asks
+// for; otherwise the scaling is that of syevr_scale.go and, in Stein, of each
+// block.
 func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, refScale, wantz bool, rng byte, upper bool, n int, a []T, lda int, vl, vu T, il, iu int, abstol T, w, z []T, ldz int, isuppz []int) (m, info int) {
 	alleig := rng == 'A'
 	valeig := rng == 'V'
@@ -163,7 +166,7 @@ func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, refScale, wantz bool
 		m, _, info = Stebz(irange, wantz, n, vll, vuu, il, iu, abstll, d, e, w, iblock, isplit)
 		if wantz {
 			ifail := make([]int, n)
-			info = Stein(n, d, e, m, w, iblock, isplit, z, ldz, ifail)
+			info = stein(!refScale, n, d, e, m, w, iblock, isplit, z, ldz, ifail)
 			if info < 0 {
 				// A departure: dsyevr.f passes DSTEIN's negative INFO through
 				// (after its XERBLA message). Only a non-finite matrix gets

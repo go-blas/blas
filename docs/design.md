@@ -852,18 +852,27 @@ returns.
     reference's). `dsyevr.f` multiplies by `sigma` up to `rmin =
     sqrt(safmin/eps)` or down to `rmax`. That is not enough at the lower end:
     `dstebz.f:422` (`Larrd`, `Stebz`) splits where `(d_j d_{j-1}) ulp^2 + safmin >
-    e_{j-1}^2`, and `dstein.f` (`:371`, `:407`) has the same absolute floors, so
-    below `sqrt(safmin)/eps` (2^-459 in float64, 2^-40 in float32, above `rmin`
-    in float64) off-diagonals that matter are dropped. Reference LAPACK 3.12.0,
+    e_{j-1}^2`, so below `sqrt(safmin)/eps` (2^-459 in float64, 2^-40 in float32,
+    above `rmin` in float64) off-diagonals that matter are dropped. Reference LAPACK 3.12.0,
     compiled with gfortran 16.2, returns the diagonal entry for the 2x2 matrix
     `s [1 1e-9; 1e-9 1]`, `il = iu = 2`, `s = 2^-600`, and 19 eigenvalues
     instead of 12 for a RANGE 'V' selection on a clustered n = 24 matrix at
     `s = 1e-300`, both with `info = 0`. When the largest entry is finite, nonzero
     and outside `[sqrt(safmin)/eps, rmax]`, `ref.Syevr` scales by `2^-ilogb(anrm)`
     (exact, so no rounding is added), with `abstol`, `vl` and `vu` following
-    (`syevr_scale.go`). Inside that interval the results are the reference's.
-    `TestSyevrNetlibDomain` measures the limit on both packages; `TestSyevrOracle`
-    checks `netlib`'s subset selections only above it.
+    (`syevr_scale.go`). The second dependency on the scale is in `dstein.f`: the
+    right-hand side is normalised to `blksiz*onenrm*max(eps, |u_nn|)` (`:371`)
+    and the iterate must reach `sqrt(0.1/blksiz)` (`:407`), so on a block whose
+    one-norm is below 1 the floor `eps`, which is absolute, can keep it from ever
+    getting there (`info > 0`). `ssyevr` 3.12.0 returns `info = 2` on a clustered
+    n = 24 matrix scaled by 2^-20 or 2^-5. Scaling the whole matrix would not
+    reach a small block beside a large one, so `ref.Syevr` has `stein` scale each
+    block of norm below 1 to `[1, 2)`; blocks of norm 1 or more are iterated on as
+    in the reference. `netlib` keeps the reference's iteration, so there the
+    threshold is necessary and not sufficient.
+    `TestSyevrNetlibDomain` and `TestSyevrNetlibSteinLimit` measure the two
+    limits; `TestSyevrOracle` and `TestSyevrOracleBand` check `netlib`'s subset
+    selections only above the first, and in the band with eigenvalues only.
 
     *Departures on input the reference loops or crashes on* (a NaN or an
     infinity):
