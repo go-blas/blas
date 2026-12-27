@@ -366,6 +366,27 @@ func gebrdArgT[T float](t *testing.T, im bimpl[T]) {
 	}
 }
 
+// The quick return comes before the workspace, which is sized by the dimension
+// that is not zero.
+func TestGebrdQuickReturnAllocatesNothing(t *testing.T) {
+	const big = 1 << 16
+	for _, c := range [][2]int{{0, big}, {big, 0}} {
+		m, n := c[0], c[1]
+		lda := max(1, m)
+		for name, f := range map[string]func() error{
+			"Dgebrd":        func() error { return lapack.Dgebrd(m, n, nil, lda, nil, nil, nil, nil) },
+			"Sgebrd":        func() error { return lapack.Sgebrd(m, n, nil, lda, nil, nil, nil, nil) },
+			"netlib.Dgebrd": func() error { return netlib.Dgebrd(m, n, nil, lda, nil, nil, nil, nil) },
+			"netlib.Sgebrd": func() error { return netlib.Sgebrd(m, n, nil, lda, nil, nil, nil, nil) },
+		} {
+			var err error
+			if got := testing.AllocsPerRun(10, func() { err = f() }); got != 0 || err != nil {
+				t.Errorf("%s(%d, %d): %v allocations, error %v; want none", name, m, n, got, err)
+			}
+		}
+	}
+}
+
 // An error leaves every output as it was.
 func TestGebrdErrorLeavesData(t *testing.T) { eachB(t, gebrdErrDataT[float64], gebrdErrDataT[float32]) }
 

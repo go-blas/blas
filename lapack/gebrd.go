@@ -44,10 +44,8 @@ func gebrd[T real](name string, kn *ref.Kern[T], m, n int, a []T, lda int, d, e,
 	if p := check.Gebrd(m, n, lda); p != 0 { // guard
 		return argErr(name, p)
 	}
-	// Without the marker: with min(m, n) = 0 GebrdLens asks for nothing and
-	// ref.Gebrd does nothing but allocate, so no test can tell this return from
-	// its absence.
-	if min(m, n) == 0 {
+	// Without it ref.Gebrd would still allocate a workspace of max(m, n).
+	if min(m, n) == 0 { // guard
 		return nil
 	}
 	if p := check.GebrdLens(m, n, lda, len(a), len(d), len(e), len(tauq), len(taup)); p != 0 { // guard

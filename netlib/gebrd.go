@@ -22,8 +22,7 @@ func gebrd[T ref.Float](name string, m, n int, a []T, lda int, d, e, tauq, taup 
 	if p := check.Gebrd(m, n, lda); p != 0 { // guard
 		return argErr(name, p)
 	}
-	// Without the marker: see lapack's gebrd.
-	if min(m, n) == 0 {
+	if min(m, n) == 0 { // guard
 		return nil
 	}
 	if p := check.GebrdLens(m, n, lda, len(a), len(d), len(e), len(tauq), len(taup)); p != 0 { // guard
