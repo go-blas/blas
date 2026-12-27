@@ -137,7 +137,7 @@ func Larrk[T Float](n, iw int, gl, gu T, d, e2 []T, pivmin, reltol T) (w, werr T
 		}
 		// Count number of negative pivots for mid-point.
 		it++
-		mid := T(0.5) * (left + right)
+		mid := T(T(0.5) * (left + right)) // T(): no FMA in d-mid
 		negcnt := 0
 		tmp1 = d[0] - mid
 		if abs(tmp1) < pivmin {
