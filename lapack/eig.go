@@ -284,6 +284,13 @@ const (
 // vu > vl (a NaN is refused); z and isuppz are checked, after the quick return
 // n = 0, against ldz*(cols-1)+n and 2 cols, cols = n (AllEigenvalues, ValueRange,
 // whose count is not known in advance) or iu-il+1 (IndexRange).
+//
+// ValueRange near an end: an eigenvalue within rounding of vl or vu may be
+// counted in or out. When a is scaled down and vl and vu then underflow to the
+// same number, the interval becomes one step wide above it, so an eigenvalue
+// equal to that number is left out even if vl < it <= vu: diag(0, 2^600) on
+// (-2^-800, 2^-800] gives m = 0. (DSTEBZ refuses the collapsed interval;
+// netlib.Dsyevr returns the same m = 0.)
 func Dsyevr(jobz Jobz, rng Range, uplo blas.Uplo, n int, a []float64, lda int, vl, vu float64, il, iu int, abstol float64, w, z []float64, ldz int, isuppz []int) (m, info int, err error) {
 	return syevr("DSYEVR", dKern, jobz, rng, uplo, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
 }

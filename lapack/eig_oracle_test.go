@@ -288,6 +288,13 @@ func jacobiEigsExact(m bm) []*big.Float {
 
 // tridKinds are the tridiagonal families: the diagonal and off-diagonal as
 // float64, before scaling.
+//
+// The generators (tridiag, spectrum, spread) must give the same bits on every
+// GOARCH: an inexact product that is then added or subtracted is written
+// float64(x*y), which forbids the compiler to fuse the two into one FMA
+// instruction. For the same reason they do not call math.Pow with a fractional
+// exponent (math.Exp and math.Log differ between architectures), but decade.
+// TestFixtureBits pins the result.
 var tridKinds = []string{"random", "clustered", "repeated", "graded", "tinyoff", "wilkinson", "clement", "zerooff"}
 
 func tridiag(kind string, n int, rng *rand.Rand) (d, e []float64) {
@@ -303,7 +310,7 @@ func tridiag(kind string, n int, rng *rand.Rand) (d, e []float64) {
 		}
 	case "clustered": // a cluster at 1 of width 1e-9, a few outliers
 		for i := range d {
-			d[i] = 1 + 1e-9*u()
+			d[i] = 1 + float64(1e-9*u())
 			if i%7 == 3 {
 				d[i] = 5 * u()
 			}
@@ -324,10 +331,10 @@ func tridiag(kind string, n int, rng *rand.Rand) (d, e []float64) {
 		}
 	case "graded": // 1 down to 1e-13
 		for i := range d {
-			d[i] = math.Pow(10, -13*float64(i)/float64(max(n-1, 1))) * (1 + 0.1*u())
+			d[i] = decade(13*float64(i)/float64(max(n-1, 1))) * (1 + float64(0.1*u()))
 		}
 		for i := range e {
-			e[i] = 0.3 * math.Pow(10, -13*float64(i)/float64(max(n-1, 1))) * u()
+			e[i] = 0.3 * decade(13*float64(i)/float64(max(n-1, 1))) * u()
 		}
 	case "tinyoff": // off-diagonals down to 1e-300 and exact zeros
 		for i := range d {
@@ -362,6 +369,24 @@ func tridiag(kind string, n int, rng *rand.Rand) (d, e []float64) {
 	return d, e
 }
 
+// decade returns 10^-x for x >= 0, to a few ulps, with divisions and square
+// roots only: IEEE 754 rounds both the same way everywhere.
+func decade(x float64) float64 {
+	whole, frac := math.Modf(x)
+	p := 1.0
+	for range int(whole) {
+		p /= 10
+	}
+	for r := 10.0; frac > 0; {
+		r = math.Sqrt(r)
+		if frac *= 2; frac >= 1 {
+			p /= r
+			frac--
+		}
+	}
+	return p
+}
+
 // spectra are the dense families: a spectrum, spread by a few random reflectors.
 var spectraKinds = []string{"random", "clustered", "repeated", "graded"}
 
@@ -375,7 +400,7 @@ func spectrum(kind string, n int, rng *rand.Rand) []float64 {
 		}
 	case "clustered":
 		for i := range l {
-			l[i] = 1 + 1e-9*u()
+			l[i] = 1 + float64(1e-9*u())
 			if i%9 == 4 {
 				l[i] = -3 * rng.Float64()
 			}
@@ -386,7 +411,7 @@ func spectrum(kind string, n int, rng *rand.Rand) []float64 {
 		}
 	case "graded":
 		for i := range l {
-			l[i] = math.Pow(10, -13*float64(i)/float64(max(n-1, 1)))
+			l[i] = decade(13 * float64(i) / float64(max(n-1, 1)))
 			if i%2 == 1 {
 				l[i] = -l[i]
 			}
@@ -408,7 +433,7 @@ func spread(lambda []float64, rng *rand.Rand) []float64 {
 		var vv float64
 		for i := range v {
 			v[i] = 2*rng.Float64() - 1
-			vv += v[i] * v[i]
+			vv += float64(v[i] * v[i])
 		}
 		if vv == 0 {
 			continue
@@ -419,9 +444,9 @@ func spread(lambda []float64, rng *rand.Rand) []float64 {
 				var dot float64
 				for i := 0; i < n; i++ {
 					if left {
-						dot += v[i] * m[i+c*n]
+						dot += float64(v[i] * m[i+c*n])
 					} else {
-						dot += v[i] * m[c+i*n]
+						dot += float64(v[i] * m[c+i*n])
 					}
 				}
 				w[c] = 2 * dot / vv
@@ -429,9 +454,9 @@ func spread(lambda []float64, rng *rand.Rand) []float64 {
 			for c := 0; c < n; c++ {
 				for i := 0; i < n; i++ {
 					if left {
-						m[i+c*n] -= v[i] * w[c]
+						m[i+c*n] -= float64(v[i] * w[c])
 					} else {
-						m[c+i*n] -= w[c] * v[i]
+						m[c+i*n] -= float64(w[c] * v[i])
 					}
 				}
 			}

@@ -13,10 +13,11 @@ import (
 // above rmax): the interval becomes one step wide at zero, and an eigenvalue 0 of
 // a diagonal matrix is not selected, even when vl < 0 <= vu.
 //
-// That is within the bound of Syevr: an eigenvalue may be counted either way when
-// it is within gamma_k ||A||_F of an end, and here both ends are within
-// 2^-800 (float32, 2^-100) of 0, for a norm of 2^600 (2^100). It is also below the
-// resolution of DSTEBZ, which compares an end with d - pivmin (dstebz.f:555).
+// This is the behaviour Dsyevr documents ("ValueRange near an end"): an
+// eigenvalue may be counted either way when it is within rounding of an end, and
+// here both ends are within 2^-800 (float32, 2^-100) of 0, for a norm of 2^600
+// (2^100). It is also below the resolution of DSTEBZ, which compares an end with
+// d - pivmin (dstebz.f:555).
 // The reference gives no answer to differ from: its VL*SIGMA and VU*SIGMA are
 // both 0, which DSTEBZ refuses (dstebz.f:356). netlib returns m = 0 and info = 0.
 func TestSyevrZeroAtUnderflowedInterval(t *testing.T) {

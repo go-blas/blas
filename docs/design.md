@@ -872,11 +872,11 @@ returns.
     threshold is necessary and not sufficient. The failure is not monotonic in
     the scale: the same float32 matrix beside an entry 1 returns `info = 0` at
     2^-60 and 2^-100. In float64 the failure is measured with `dsyevr` on
-    repeated-eigenvalue matrices scaled by 2^-400 or 2^-20, and which matrix
-    fails depends on the platform: the one of order 50 (seed 13) on arm64,
-    loong64 and riscv64, not on amd64, where one of order 100 (seed 404) does;
-    on ppc64le and s390x neither does. The test therefore asserts a float64 failure on
-    amd64, arm64, 386, arm, loong64 and riscv64 only.
+    repeated-eigenvalue matrices scaled by 2^-400 or 2^-20: the one of order
+    100 (seed 404) fails, the one of order 50 (seed 13) does not, on every
+    architecture. The outcome follows the input bits, so the test matrix
+    generators keep their products unfused (`float64(x*y)`) and
+    `TestFixtureBits` pins what they produce.
     `TestSyevrNetlibDomain` and `TestSyevrNetlibSteinLimit` measure the two
     limits; `TestSyevrOracle` and `TestSyevrOracleBand` check `netlib`'s subset
     selections only above the first, and in the band with eigenvalues only.

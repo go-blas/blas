@@ -5,10 +5,10 @@ Pure-Go BLAS with the Fortran reference signatures, column-major: real
 symm), with a SIMD GEMM on six
 architectures, and the first LAPACK routines (LU and Cholesky with their
 solves since v0.4.0; QR since v0.5.0; the symmetric eigensolvers `Syev` since
-v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0; the bidiagonal
-reduction `Gebrd` since v0.11.0), error bounds stated per
-routine, and a netlib-exact option. Complex
-(c/z) BLAS and the rest of LAPACK are next.
+v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0, which since v0.11.0
+also scales very small and very large matrices; the bidiagonal reduction `Gebrd`
+since v0.11.0), error bounds stated per routine, and a netlib-exact option.
+Complex (c/z) BLAS and the rest of LAPACK are next.
 
 ```go
 import "github.com/go-blas/blas"
@@ -187,9 +187,10 @@ necessary, not sufficient: with eigenvectors, inverse iteration can fail to
 converge (`info > 0`) on a block whose norm is below 1, however far above the
 threshold, for instance `Ssyevr` on a clustered matrix of order 24 scaled by
 `2^-20`, or `Dsyevr` on a matrix with repeated eigenvalues scaled by `2^-20`
-(in float64 the outcome depends on the platform: no matrix tried fails on all of
-them). Failure is not monotonic in the scale: a smaller matrix may well return
-`info = 0`. Reference LAPACK 3.12.0 has the same stopping test.
+(one of order 100 fails; one of order 50 does not). The outcome is a property of
+the input bits, the same on every architecture. Failure is not monotonic in the
+scale: a smaller matrix may well return `info = 0`. Reference LAPACK 3.12.0 has
+the same stopping test.
 
 ## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
 

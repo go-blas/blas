@@ -58,7 +58,7 @@ func fuzzStebz[T float](t *testing.T, n8 uint8, seed uint64, irange uint8, byBlo
 		}
 	case 3: // a cluster
 		for i := range d {
-			d[i] = 1 + T(1e-6)*d[i]
+			d[i] = 1 + T(T(1e-6)*d[i]) // T(): no FMA, same data on every GOARCH
 		}
 	case 4:
 		if n > 0 {
