@@ -11,6 +11,7 @@
 //	Sgeqrf/Dgeqrf  QR factorization, A = Q*R, Q a product of Householder reflectors
 //	Sormqr/Dormqr  multiplies a matrix by Q or Q**T (either side) from the reflectors of geqrf
 //	Sorgqr/Dorgqr  generates the matrix Q with orthonormal columns from the reflectors of geqrf
+//	Sgebrd/Dgebrd  bidiagonal reduction, A = Q*B*P**T
 //
 // # Conventions
 //
@@ -81,6 +82,12 @@
 // constants changed; docs/design.md, decision 11, gives what was and was not
 // opened.
 //
+// The bidiagonal reduction has a tested bound of the same kind, with Q and P
+// the exact products of the stored reflectors, B the bidiagonal matrix of d and
+// e, and g = gamma_{8(m+n)+16} (docs/design.md, decision 17):
+//
+//	Gebrd  ||A - Q B P**T||_F <= g ||A||_F, ||Q**T Q - I||_F <= g, ||P**T P - I||_F <= g
+//
 // The symmetric eigensolver (Syev and the routines it is made of) has bounds of
 // the same tested kind, in the Frobenius norm, A = A**T given by the triangle
 // uplo names, Q^ the orthogonal matrix Orgtr formed, T^ the tridiagonal matrix
@@ -120,6 +127,10 @@
 // are those of the reference signature with the workspace left in place (Dgeqrf
 // m 1, n 2, a 3, lda 4, tau 5; Dormqr side 1 ... ldc 10; Dorgqr m 1 ... tau 6).
 // Dormqr takes Trans for Q**T and refuses ConjTrans, as the real routine does.
+//
+// Gebrd is xGEBRD over xLABRD and xGEBD2, with ILAENV's block size 32 and
+// crossover 128; the trailing matrix is updated by two Gemm calls per panel,
+// and the panel itself is level 2 work.
 //
 // The eigensolver is the reference's (3.12.0), routine for routine: Syev scales
 // the matrix into [RMIN, RMAX] when its norm is outside, reduces it with Sytrd

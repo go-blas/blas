@@ -1,0 +1,12 @@
+go test fuzz v1
+int8(9)
+int8(14)
+int8(0)
+int8(0)
+int8(0)
+int8(0)
+int8(0)
+int8(0)
+byte('\x02')
+uint64(3575)
+byte('\x04')

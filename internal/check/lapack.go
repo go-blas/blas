@@ -294,3 +294,38 @@ func OrmtrLens(side byte, m, n, lda, ldc, lenA, lenTau, lenC int) int {
 	}
 	return 0
 }
+
+// Gebrd checks the dimension parameters of xGEBRD(M, N, A, LDA, D, E, TAUQ,
+// TAUP, WORK, LWORK, INFO), in the reference's order (dgebrd.f): M 1, N 2, LDA 4.
+func Gebrd(m, n, lda int) int {
+	switch {
+	case m < 0: // guard
+		return 1
+	case n < 0: // guard
+		return 2
+	case lda < max(1, m): // guard
+		return 4
+	}
+	return 0
+}
+
+// GebrdLens checks the slice lengths of a GEBRD whose dimensions Gebrd accepted
+// and whose min(m, n) is not 0: A 3, D 5 (min(m, n)), E 6 (min(m, n)-1), TAUQ 7,
+// TAUP 8 (min(m, n) each).
+func GebrdLens(m, n, lda, lenA, lenD, lenE, lenTauq, lenTaup int) int {
+	k := min(m, n)
+	nA, okA := Need(m, n, lda)
+	switch {
+	case short(lenA, nA, okA): // guard
+		return 3
+	case lenD < k: // guard
+		return 5
+	case lenE < k-1: // guard
+		return 6
+	case lenTauq < k: // guard
+		return 7
+	case lenTaup < k: // guard
+		return 8
+	}
+	return 0
+}

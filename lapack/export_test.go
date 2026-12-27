@@ -85,3 +85,20 @@ func SetRecomputeW(t testing.TB, on bool) {
 	ref.RecomputeW = on
 	t.Cleanup(func() { ref.RecomputeW = old })
 }
+
+// SetBrd sets the block size and the crossover of Gebrd for the rest of the test.
+func SetBrd(t testing.TB, nb, nx int) {
+	t.Helper()
+	o := [2]int{brdNB, brdNX}
+	brdNB, brdNX = nb, nx
+	t.Cleanup(func() { brdNB, brdNX = o[0], o[1] })
+}
+
+// Brd reports the block size and the crossover of Gebrd.
+func Brd() (nb, nx int) { return brdNB, brdNX }
+
+// LabrdFull is DLABRD over every column (row, for m < n) of the matrix.
+func LabrdFull(m, n int, a []float64, lda int, d, e, tauq, taup []float64) {
+	nb := min(m, n)
+	ref.Labrd(dKern, m, n, nb, a, lda, d, e, tauq, taup, make([]float64, m*nb), m, make([]float64, n*nb), n)
+}
