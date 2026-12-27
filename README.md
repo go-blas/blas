@@ -77,6 +77,10 @@ precision twins), in the reference's loop order and without fused multiply-add,
 so the results are the same on every architecture. Where the LAPACK routines
 need a logarithm or a cosine they use a Go port whose products are unfused too,
 because Go's `math.Log` and `math.Cos` do not round alike on every architecture.
+After v0.11.1 this also changes `lapack.Dsyevr`, which uses those ports through
+`Syevr`: a result next to a tolerance boundary can differ from v0.11.1's. The
+logarithm is below 1 ulp; the cosine is within 2^-52 absolute, and within 2 ulp
+where `|cos x| >= 1/4`.
 "Exact option" means this: the
 arithmetic of the reference source, operation by operation. It does not mean an
 exact (error-free) result, nor bit equality with a reference binary that its

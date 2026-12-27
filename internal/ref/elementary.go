@@ -48,9 +48,10 @@ import "math"
 // with fused multiply-adds where the processor has them, so both return
 // different last bits on different architectures. These are the Go sources
 // (FreeBSD's e_log.c and Cephes' cos.c) with every product rounded by an
-// explicit conversion, which forbids fusion: the same bits everywhere. The
-// bounds are those of the sources: below 1 ulp for logE, a peak relative error
-// of 2.1e-16 for cosE.
+// explicit conversion, which forbids fusion: the same bits everywhere.
+// Asserted against math/big (elementary_oracle_test.go): logE is below 1 ulp;
+// cosE is within 2**-52 absolute, and within 2 ulp where |cos x| >= 1/4, but
+// not in relative terms next to the zeros of the cosine (about 12 ulp).
 
 // logE is the natural logarithm of x, with math.Log's special cases.
 func logE(x float64) float64 {
@@ -125,14 +126,19 @@ func horner(z float64, c *[6]float64) float64 {
 	return p
 }
 
-// cosE is the cosine of x for 0 <= x < 2**29, the range Larnv's arguments
-// (at most 2*pi) lie in; outside it the result is meaningless.
+// cosE is the cosine of x for |x| < 2**29; Larnv's arguments are at most 2*pi.
+// Beyond that range, and for NaN and the infinities, it returns NaN: math.Cos
+// computes the finite ones with a reduction that is not ported here.
 func cosE(x float64) float64 {
 	const (
 		pi4A = 7.85398125648498535156e-1  // 3fe921fb40000000, Pi/4 split in three
 		pi4B = 3.77489470793079817668e-8  // 3e64442d00000000
 		pi4C = 2.69515142907905952645e-15 // 3ce8469898cc5170
 	)
+	x = math.Abs(x)
+	if !(x < 1<<29) {
+		return math.NaN()
+	}
 	// The octant. The product is rounded explicitly: the unsigned conversion
 	// subtracts 2**63 on some processors, which would fuse with it.
 	j := uint64(float64(x * (4 / math.Pi)))

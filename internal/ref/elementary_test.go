@@ -75,8 +75,23 @@ func TestElementarySpecial(t *testing.T) {
 			t.Errorf("logE(%g) = %g, want %g", c.x, got, c.want)
 		}
 	}
-	for _, c := range []struct{ x, want float64 }{{0, 1}, {math.Pi, -1}, {2 * math.Pi, 1}} {
-		if got := cosE(c.x); got != c.want {
+	nan := math.NaN()
+	for _, c := range []struct{ x, want float64 }{
+		{0, 1},
+		{math.Copysign(0, -1), 1},
+		{0x1p-1074, 1},
+		{math.Pi, -1},
+		{-math.Pi, -1},
+		{2 * math.Pi, 1},
+		{-1, math.Cos(1)},
+		{nan, nan},
+		{math.Inf(1), nan},
+		{math.Inf(-1), nan},
+		{0x1p29, nan}, // refused, where math.Cos reduces
+		{-0x1p29, nan},
+		{math.MaxFloat64, nan},
+	} {
+		if got := cosE(c.x); got != c.want && !(math.IsNaN(got) && math.IsNaN(c.want)) {
 			t.Errorf("cosE(%g) = %g, want %g", c.x, got, c.want)
 		}
 	}

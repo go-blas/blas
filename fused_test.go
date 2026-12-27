@@ -3,17 +3,39 @@ package blas_test
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-
-	// The listing is read from a subprocess, which the test cache does not
-	// see: without this import a change to netlib or internal/ref would not
-	// invalidate a cached PASS.
-	_ "github.com/go-blas/blas/netlib"
 )
+
+// readJudgedSources opens every Go file of netlib and internal/ref. They are
+// compiled in a subprocess, which the test cache does not see; reading them
+// here makes them inputs of the test, so that editing one invalidates a cached
+// PASS. An import does not: the linker drops code the test binary never calls.
+func readJudgedSources(t *testing.T) {
+	for _, dir := range []string{"netlib", "internal/ref"} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".go") {
+				continue
+			}
+			if _, err := os.ReadFile(filepath.Join(dir, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+			n++
+		}
+		if n == 0 {
+			t.Fatalf("no Go file in %s", dir)
+		}
+	}
+}
 
 // fusedInstr matches a line of `-gcflags=-S` output holding a fused
 // multiply-add in a source file of netlib or of internal/ref, on every
@@ -35,6 +57,7 @@ func testNoFusedInstruction(t *testing.T) {
 	if testing.Short() {
 		t.Skip("cross-compiles netlib")
 	}
+	readJudgedSources(t)
 	for _, target := range []struct{ arch, level string }{
 		{"amd64", "GOAMD64=v3"},
 		{"arm64", ""},
