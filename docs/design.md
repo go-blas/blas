@@ -869,7 +869,14 @@ returns.
     reach a small block beside a large one, so `ref.Syevr` has `stein` scale each
     block of norm below 1 to `[1, 2)`; blocks of norm 1 or more are iterated on as
     in the reference. `netlib` keeps the reference's iteration, so there the
-    threshold is necessary and not sufficient.
+    threshold is necessary and not sufficient. The failure is not monotonic in
+    the scale: the same float32 matrix beside an entry 1 returns `info = 0` at
+    2^-60 and 2^-100. In float64 the failure is measured with `dsyevr` on
+    repeated-eigenvalue matrices scaled by 2^-400 or 2^-20: the one of order
+    100 (seed 404) fails, the one of order 50 (seed 13) does not, on every
+    architecture. The outcome follows the input bits, so the test matrix
+    generators keep their products unfused (`float64(x*y)`) and
+    `TestFixtureBits` pins what they produce.
     `TestSyevrNetlibDomain` and `TestSyevrNetlibSteinLimit` measure the two
     limits; `TestSyevrOracle` and `TestSyevrOracleBand` check `netlib`'s subset
     selections only above the first, and in the band with eigenvalues only.
@@ -922,8 +929,24 @@ returns.
     that small matrices go through the blocked path, and 160x140 / 140x160 with
     the default ones): worst residual/bound 0.114 (float64), 0.137 (float32).
 
-    *Performance: deferred.* The panels are level 2 work (`Gemv`), as in the
-    reference.
+    *Where the constant comes from.* It is not derived from the algorithm. The
+    worst-case analysis of Householder reductions (Higham, *Accuracy and
+    Stability of Numerical Algorithms*, ch. 19: r reflectors of length p give
+    an error of order r gamma_{cp}) makes the constant for this reduction grow
+    like min(m, n)(m + n), which the linear 8(m + n) + 16 does not dominate in
+    large dimensions. It is the constant of the QR tests (`qrGamma`,
+    `lapack/qr_test.go`), reused because rounding errors do not all add in the
+    worst direction. It is therefore a stated, tested bound, tighter than the
+    worst-case theorem, and not a proof: the largest observed ratio is 0.137 of
+    it, on the shapes listed above.
+
+    *Performance: an open defect
+    ([#42](https://github.com/go-blas/blas/issues/42)).* Measured on 2026-12-27
+    on one core of an AMD Ryzen 9 7950X, `lapack` takes 1.5 to 2.1 times
+    (float64) and 3.6 to 5.3 times (float32) as long as SciPy 1.18.1 with
+    OpenBLAS 0.3.31, on square matrices of order 64 to 1024
+    (`BenchmarkGebrd`). The panels are level 2 work (`Gemv`), as in the
+    reference; no profile has been taken yet.
 
 ## What was moved from go-ndarray
 

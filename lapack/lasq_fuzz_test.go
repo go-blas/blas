@@ -58,7 +58,7 @@ func fuzzLasq2[T float](t *testing.T, n8 uint8, seed uint64, flavor uint8) {
 	case 3: // a cluster
 		for k := 0; k < 2*n-1; k++ {
 			if k%2 == 0 {
-				z[k] = 1 + T(1e-6)*z[k]
+				z[k] = 1 + T(T(1e-6)*z[k]) // T(): no FMA, same data on every GOARCH
 			} else {
 				z[k] *= T(1e-3)
 			}

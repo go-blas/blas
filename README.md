@@ -5,10 +5,10 @@ Pure-Go BLAS with the Fortran reference signatures, column-major: real
 symm), with a SIMD GEMM on six
 architectures, and the first LAPACK routines (LU and Cholesky with their
 solves since v0.4.0; QR since v0.5.0; the symmetric eigensolvers `Syev` since
-v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0; the bidiagonal
-reduction `Gebrd` since v0.11.0), error bounds stated per
-routine, and a netlib-exact option. Complex
-(c/z) BLAS and the rest of LAPACK are next.
+v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0, which since v0.11.0
+also scales very small and very large matrices; the bidiagonal reduction `Gebrd`
+since v0.11.0), error bounds stated per routine, and a netlib-exact option.
+Complex (c/z) BLAS and the rest of LAPACK are next.
 
 ```go
 import "github.com/go-blas/blas"
@@ -74,9 +74,12 @@ reference BLAS 3.12 (`dgemm.f`, `sgemm.f`, `dgemv.f`, `sgemv.f`, `ddot.f`,
 `daxpy.f`, `dscal.f`, `dnrm2.f90`, `dasum.f`, `idamax.f`, `dtrsm.f`, `dtrmm.f`,
 `dsyrk.f`, `dsyr2k.f`, `dsymm.f` and their single
 precision twins), in the reference's loop order and without fused multiply-add,
-so the results are the same on every architecture. They are the equality oracle
-of the tests and a public option for callers who need the reference's exact
-rounding. They are not fast. Being exact ports, they also keep the reference's
+so the results are the same on every architecture. "Exact option" means this: the
+arithmetic of the reference source, operation by operation. It does not mean an
+exact (error-free) result, nor bit equality with a reference binary that its
+Fortran compiler was free to contract or reorder. The ports are the equality
+oracle of the tests and a public option for callers who need that rounding. They
+are not fast. Being exact ports, they also keep the reference's
 domain limits (see `Syevr` below).
 
 ## LAPACK: LU and Cholesky (since v0.4.0)
@@ -183,7 +186,11 @@ on off-diagonals whose squares underflow (`dstebz.f:422`). That condition is
 necessary, not sufficient: with eigenvectors, inverse iteration can fail to
 converge (`info > 0`) on a block whose norm is below 1, however far above the
 threshold, for instance `Ssyevr` on a clustered matrix of order 24 scaled by
-`2^-20`. Reference LAPACK 3.12.0 does the same.
+`2^-20`, or `Dsyevr` on a matrix with repeated eigenvalues scaled by `2^-20`
+(one of order 100 fails; one of order 50 does not). The outcome is a property of
+the input bits, the same on every architecture. Failure is not monotonic in the
+scale: a smaller matrix may well return `info = 0`. Reference LAPACK 3.12.0 has
+the same stopping test.
 
 ## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
 

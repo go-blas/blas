@@ -44,55 +44,99 @@ func TestSyevrOracleBand(t *testing.T) {
 
 // TestSyevrNetlibSteinLimit asserts that sqrt(safmin)/eps is necessary for netlib
 // but not sufficient with eigenvectors: above it, the reference's inverse
-// iteration fails to converge (info > 0) on a block of norm below 1, whether the
-// whole matrix is that small or the block sits beside an entry 1. lapack, which
+// iteration fails to converge (info > 0) on a block of norm below 1. In float32
+// that is shown with the whole matrix that small and with the block beside an
+// entry 1, in float64 with the whole matrix only. lapack, which
 // scales each block, succeeds within the bounds. ssyevr of Reference-LAPACK
 // 3.12.0 (gfortran 16.2, -ffp-contract=off) returns the same info = 2 as netlib
-// on the two uniform matrices.
+// on the float32 uniform matrices at 2^-20 and 2^-5.
+//
+// The failure is not monotonic in the scale, and it does not reach down to every
+// scale: on the float32 block matrix (the small block beside an entry 1) netlib
+// returns info = 0 at 2^-60 and at 2^-100.
 func TestSyevrNetlibSteinLimit(t *testing.T) {
-	const n = 24
-	for _, s := range []float64{0x1p-20, 0x1p-5} {
-		small := denseSym[float32]("dense/clustered", n, n, true, s, newRNG(43))
-		// block is diag(small, 1): Sytrd of the upper triangle starts from the
-		// last column, so the two blocks stay apart.
-		block := make([]float32, (n+1)*(n+1))
-		for j := 0; j < n; j++ {
-			copy(block[j*(n+1):], small[j*n:(j+1)*n])
+	t.Run("float32", func(t *testing.T) {
+		for _, s := range []float64{0x1p-20, 0x1p-5} {
+			syevrSteinLimit(t, lapack.Ssyevr, netlib.Ssyevr, "dense/clustered", 24, 43, s, steinUniformFails|steinBlockFails)
 		}
-		block[n+n*(n+1)] = 1
-		for _, m := range []struct {
-			name string
-			a    []float32
-			n    int
-		}{{"uniform", small, n}, {"block", block, n + 1}} {
-			for _, f := range []struct {
-				name  string
-				fn    syevrFn[float32]
-				fails bool
-			}{{"lapack", lapack.Ssyevr, false}, {"netlib", netlib.Ssyevr, true}} {
-				a := clone(m.a)
-				w, z := make([]float32, m.n), make([]float32, m.n*m.n)
-				k, info, err := f.fn(lapack.EigenvaluesAndVectors, lapack.IndexRange, uploOf(true), m.n, a, m.n, 0, 0, 2, n-1, 0, w, z, m.n, make([]int, 2*m.n))
-				if err != nil || k != n-2 || info < 0 || (info > 0) != f.fails {
-					t.Errorf("%s %s s=%g: m = %d, info = %d, err %v, want failure %v", f.name, m.name, s, k, info, err, f.fails)
-					continue
+		for _, s := range []float64{0x1p-60, 0x1p-100} {
+			syevrSteinLimit(t, lapack.Ssyevr, netlib.Ssyevr, "dense/clustered", 24, 43, s, steinBlockOnly)
+		}
+	})
+	// In float64 the failure is shown on the uniform matrix of order 100 (seed
+	// 404), not on that of order 50 (seed 13). The outcome is a property of the
+	// input bits, which TestFixtureBits pins: netlib does not depend on the
+	// platform.
+	t.Run("float64", func(t *testing.T) {
+		for _, s := range []float64{0x1p-400, 0x1p-20} {
+			syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 50, 13, s, steinUniformOnly)
+			syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 100, 404, s, steinUniformOnly|steinUniformFails)
+		}
+	})
+}
+
+// What a syevrSteinLimit run covers, and where netlib must report a failure.
+const (
+	steinUniformFails = 1 << iota
+	steinBlockFails
+	steinBlockOnly
+	steinUniformOnly
+)
+
+// syevrSteinLimit runs both packages, for the eigenpairs 2 to n-1, on the matrix
+// of order n of kind scaled by s (unless steinBlockOnly) and on the block matrix
+// diag of it and 1 (unless steinUniformOnly). netlib must report a failure where
+// expect says so, and success elsewhere; lapack must succeed within the bounds.
+func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n int, seed uint64, s float64, expect int) {
+	t.Helper()
+	small := denseSym[T](kind, n, n, true, s, newRNG(seed))
+	// Sytrd of the upper triangle starts from the last column, so the two blocks
+	// stay apart.
+	block := make([]T, (n+1)*(n+1))
+	for j := 0; j < n; j++ {
+		copy(block[j*(n+1):], small[j*n:(j+1)*n])
+	}
+	block[n+n*(n+1)] = 1
+	for _, m := range []struct {
+		name  string
+		a     []T
+		n     int
+		run   bool
+		fails bool // netlib's expected outcome
+	}{
+		{"uniform", small, n, expect&steinBlockOnly == 0, expect&steinUniformFails != 0},
+		{"block", block, n + 1, expect&steinUniformOnly == 0, expect&steinBlockFails != 0},
+	} {
+		if !m.run {
+			continue
+		}
+		for _, f := range []struct {
+			name  string
+			fn    syevrFn[T]
+			fails bool
+		}{{"lapack", def, false}, {"netlib", netl, m.fails}} {
+			a := clone(m.a)
+			w, z := make([]T, m.n), make([]T, m.n*m.n)
+			k, info, err := f.fn(lapack.EigenvaluesAndVectors, lapack.IndexRange, uploOf(true), m.n, a, m.n, 0, 0, 2, n-1, 0, w, z, m.n, make([]int, 2*m.n))
+			if err != nil || k != n-2 || info < 0 || (info > 0) != f.fails {
+				t.Errorf("%s %s s=%g: m = %d, info = %d, err %v, want failure %v", f.name, m.name, s, k, info, err, f.fails)
+				continue
+			}
+			if f.name != "lapack" {
+				continue
+			}
+			zb := toBM(z, m.n, k, m.n)
+			ab := symFull(m.a, m.n, m.n, true)
+			lam := newBM(m.n, k)
+			for j := 0; j < k; j++ {
+				for i := 0; i < m.n; i++ {
+					lam.at(i, j).Mul(zb.at(i, j), bf().SetFloat64(float64(w[j])))
 				}
-				if f.fails {
-					continue
-				}
-				zb := toBM(z, m.n, k, m.n)
-				ab := symFull(m.a, m.n, m.n, true)
-				lam := newBM(m.n, k)
-				for j := 0; j < k; j++ {
-					for i := 0; i < m.n; i++ {
-						lam.at(i, j).Mul(zb.at(i, j), bf().SetFloat64(float64(w[j])))
-					}
-				}
-				resid := ratio[float32](fro(sub(mul(ab, zb), lam)), fro(ab), kSyevr(m.n))
-				orth := ratio[float32](fro(sub(mul(zb.T(), zb), identityBM(k))), bf().Sqrt(bf().SetInt64(int64(k))), kSyevr(m.n))
-				if !(resid <= 1 && orth <= 1) {
-					t.Errorf("%s %s s=%g: value/bound: AZ-ZL %g, Z'Z-I %g", f.name, m.name, s, resid, orth)
-				}
+			}
+			resid := ratio[T](fro(sub(mul(ab, zb), lam)), fro(ab), kSyevr(m.n))
+			orth := ratio[T](fro(sub(mul(zb.T(), zb), identityBM(k))), bf().Sqrt(bf().SetInt64(int64(k))), kSyevr(m.n))
+			if !(resid <= 1 && orth <= 1) {
+				t.Errorf("%s %s s=%g: value/bound: AZ-ZL %g, Z'Z-I %g", f.name, m.name, s, resid, orth)
 			}
 		}
 	}
