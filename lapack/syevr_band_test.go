@@ -2,6 +2,7 @@ package lapack_test
 
 import (
 	"math"
+	"runtime"
 	"testing"
 
 	"github.com/go-blas/blas/internal/ref"
@@ -65,14 +66,21 @@ func TestSyevrNetlibSteinLimit(t *testing.T) {
 	})
 	// In float64 the failure is shown on uniform matrices only, and which matrix
 	// fails depends on the platform: (n = 50, seed 13) returns info > 0 on arm64,
-	// loong64 and riscv64 and info = 0 on amd64, 386, arm, ppc64le and s390x,
-	// (n = 100, seed 404) returns info > 0 on amd64. One of the two must fail.
+	// loong64 and riscv64, and info = 0 on amd64, 386 and arm, where
+	// (n = 100, seed 404) fails; on ppc64le and s390x neither does. One of the two
+	// must fail where one was seen to; elsewhere only the success and the bounds
+	// are asserted.
 	t.Run("float64", func(t *testing.T) {
 		for _, s := range []float64{0x1p-400, 0x1p-20} {
 			a := syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 50, 13, s, steinAnyOutcome)
 			b := syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 100, 404, s, steinAnyOutcome)
-			if !a && !b {
-				t.Errorf("netlib s=%g: info = 0 on both matrices, want a failure on one", s)
+			switch runtime.GOARCH {
+			case "amd64", "arm64", "386", "arm", "loong64", "riscv64":
+				if !a && !b {
+					t.Errorf("netlib s=%g: info = 0 on both matrices, want a failure on one", s)
+				}
+			default:
+				t.Logf("netlib s=%g: failed %v (n=50), %v (n=100)", s, a, b)
 			}
 		}
 	})

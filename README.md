@@ -187,9 +187,9 @@ necessary, not sufficient: with eigenvectors, inverse iteration can fail to
 converge (`info > 0`) on a block whose norm is below 1, however far above the
 threshold, for instance `Ssyevr` on a clustered matrix of order 24 scaled by
 `2^-20`, or `Dsyevr` on a matrix with repeated eigenvalues scaled by `2^-20`
-(in float64, which matrix fails depends on the platform). Failure is not
-monotonic in the scale: a smaller matrix may well return `info = 0`. Reference
-LAPACK 3.12.0 has the same stopping test.
+(in float64 the outcome depends on the platform: no matrix tried fails on all of
+them). Failure is not monotonic in the scale: a smaller matrix may well return
+`info = 0`. Reference LAPACK 3.12.0 has the same stopping test.
 
 ## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
 
