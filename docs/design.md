@@ -681,17 +681,13 @@ returns.
     `SMLSIZ` = 4 so that small matrices go through four levels of merges), and
     `FuzzSyevd` with a committed corpus. The coverage gate and `guardmut` apply.
 
-    *Performance: deferred.* The brief asks for `Dsyevd`/`Ssyevd` against `Syev`
-    and NumPy `eigh`/`eigvalsh` at n = 64, 128, 256, 512 on one core, and the
-    rule is to never measure at a 1-minute load above about 8. The load was
-    8.8, 14.4, 16.9 at 09:04 and 13.6, 13.1, 15.1 at 09:16 on 2026-11-29, so no
-    number is published here; the first gap of decision 12 (every `Syev` row is
-    slower than NumPy, whose `eigh` is `syevd`) is exactly what this routine is
-    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison was promised before
-    the v0.7.0 release and v0.7.0 shipped without it: the performance of
-    `Syevd` (and of `Syevr`, v0.10.0) against NumPy is not measured yet, it is
-    deferred with no version promised, and no speed claim is made for either.
-    The measurement, with that of `Syev`, is tracked in
+    *Performance: not measured yet.* The brief asks for `Dsyevd`/`Ssyevd`
+    against `Syev` and NumPy `eigh`/`eigvalsh` at n = 64, 128, 256, 512 on one
+    core; the first gap of decision 12 (every `Syev` row is slower than NumPy,
+    whose `eigh` is `syevd`) is exactly what this routine is meant to narrow.
+    The comparison was promised before the v0.7.0 release and v0.7.0 shipped
+    without it, so no speed claim is made for `Syevd` or for `Syevr` (v0.10.0).
+    The measurement, run through `offload`, is tracked in
     [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
@@ -879,7 +875,8 @@ returns.
     `FuzzLasq2` now also scales the array by 10^-20 .. 10^20 to reach the
     scaling and safe-minimum paths. `FuzzSyevr` (committed corpus under
     `lapack/testdata/fuzz/FuzzSyevr`) covers the argument validation.
-    *Performance: deferred*, as decision 13.
+    *Performance: not measured yet*; tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 ## What was moved from go-ndarray
 
