@@ -4,7 +4,9 @@ Pure-Go BLAS with the Fortran reference signatures, column-major: real
 (`float32`/`float64`) level 1, gemv and level 3 (gemm, trsm, trmm, syrk, syr2k,
 symm), with a SIMD GEMM on six
 architectures, and the first LAPACK routines (LU and Cholesky with their
-solves since v0.4.0; QR since v0.5.0), error bounds stated per routine, and a netlib-exact option. Complex
+solves since v0.4.0; QR since v0.5.0; the symmetric eigensolvers `Syev` since
+v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0), error bounds stated per
+routine, and a netlib-exact option. Complex
 (c/z) BLAS and the rest of LAPACK are next.
 
 ```go
@@ -17,15 +19,15 @@ err := blas.Dgemm(blas.NoTrans, blas.NoTrans, m, n, k, 1, a, lda, b, ldb, 0, c, 
 
 ## Status
 
-First release line, real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.10.0):
+Real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.10.0):
 
 | Level | Routines (`S` and `D`) |
 |---|---|
 | LAPACK (package `lapack`, v0.4.0) | `Sgetrf`/`Dgetrf`, `Sgetrs`/`Dgetrs`, `Spotrf`/`Dpotrf`, `Spotrs`/`Dpotrs`: LU with partial pivoting and Cholesky, and their solves, recursive and blocked over the packed GEMM, TRSM and SYRK; a factorization returns `(info, err)`, a positive `info` being a result (see [docs/design.md](docs/design.md) decision 10) |
 | LAPACK, QR (package `lapack`, v0.5.0) | `Sgeqrf`/`Dgeqrf`, `Sormqr`/`Dormqr`, `Sorgqr`/`Dorgqr`: Householder QR, multiplication by Q or Q**T, and generation of Q, the reference's blocked algorithms over the packed GEMM and TRMM; the bound's constant is tested, not proved (see [docs/design.md](docs/design.md) decision 11) |
 | LAPACK, symmetric eigenproblem (package `lapack`, v0.6.0) | `Ssyev`/`Dsyev`: tridiagonal reduction (`sytrd`), `orgtr`, implicit QL/QR (`steqr`) and root-free QL (`sterf`), with `Ssymv`/`Dsymv`, `Ssyr2`/`Dsyr2`, `Srot`/`Drot`, `Sswap`/`Dswap`, `Scopy`/`Dcopy`; bounds are tested constants (see [docs/design.md](docs/design.md) decision 12) |
-| LAPACK, divide and conquer eigenproblem (package `lapack`, v0.7.0) | `Ssyevd`/`Dsyevd` (`stedc` and the `laed*` family on the tridiagonal matrix, then `ormtr`), `Sormtr`/`Dormtr`; bounds are tested constants, performance deferred (see [docs/design.md](docs/design.md) decision 13) |
-| LAPACK, MRRR eigenproblem (package `lapack`, v0.10.0) | `Ssyevr`/`Dsyevr` (all, a value interval or an index range of the eigenpairs: `sytrd`, then `stemr`, the multiple relatively robust representations algorithm, with the reference's fallback to `stebz` + `stein` whenever `stemr` reports a failure, info 30 from the bounded `larrj` included); bounds are tested constants, performance deferred (see [docs/design.md](docs/design.md) decision 16) |
+| LAPACK, divide and conquer eigenproblem (package `lapack`, v0.7.0) | `Ssyevd`/`Dsyevd` (`stedc` and the `laed*` family on the tridiagonal matrix, then `ormtr`), `Sormtr`/`Dormtr`; bounds are tested constants; the measurement against NumPy is tracked in [#37](https://github.com/go-blas/blas/issues/37) and will run through `offload` (see [docs/design.md](docs/design.md) decision 13) |
+| LAPACK, MRRR eigenproblem (package `lapack`, v0.10.0) | `Ssyevr`/`Dsyevr` (all, a value interval or an index range of the eigenpairs: `sytrd`, then `stemr`, the multiple relatively robust representations algorithm, with the reference's fallback to `stebz` + `stein` whenever `stemr` reports a failure, info 30 from the bounded `larrj` included); bounds are tested constants; the measurement against NumPy is tracked in [#37](https://github.com/go-blas/blas/issues/37) and will run through `offload` (see [docs/design.md](docs/design.md) decision 16) |
 | LAPACK, bidiagonal reduction (package `lapack`) | `Sgebrd`/`Dgebrd`: A = Q B P**T with B bidiagonal, the reference's blocked algorithm (`gebd2`, `labrd`, two GEMM updates); the bound's constant is tested, not proved (see [docs/design.md](docs/design.md) decision 17) |
 | 3 | `Strsm`/`Dtrsm`, `Strmm`/`Dtrmm`, `Ssyrk`/`Dsyrk`, `Ssyr2k`/`Dsyr2k`, `Ssymm`/`Dsymm`, blocked on the packed GEMM (a residual bound for trsm, see [docs/design.md](docs/design.md) decision 9) |
 | 3 | `Sgemm`, `Dgemm`; `SgemmStrided`, `DgemmStrided` (row and column stride per operand, as BLIS's `bli_?gemm`, no copy of a sliced or transposed view); `HasSgemmKernel` |
@@ -129,7 +131,7 @@ the same constant for the orthogonality of Q and P, tested against the 256-bit
 product of the stored reflectors (worst measured: 0.114 of the bound in
 float64, 0.137 in float32). `netlib` has the exact option.
 
-### Symmetric eigensolver (v0.6.0)
+### Symmetric eigensolvers: `Syev` (v0.6.0), `Syevd` (v0.7.0), `Syevr` (v0.10.0)
 
 ```go
 // Eigenvalues of the symmetric matrix in the uplo triangle of a, ascending in w;
@@ -151,9 +153,10 @@ decision 12. `netlib` has the eigenvalue routines' ports (not the BLAS ones).
 `Ssyevd`/`Dsyevd` (`xsyevd`, same arguments and results as `Ssyev`/`Dsyev`) solve
 the tridiagonal problem by divide and conquer (`xstedc`, `xlaed0` to `xlaed4`,
 `xlaed5`, `xlaed6`, `xlamrg`) and apply the reflectors with
-`Sormtr`/`Dormtr` (`xormtr`, which is also public). Their bounds, deviations
-and the deferral of their performance table are in
-[docs/design.md](docs/design.md) decision 13.
+`Sormtr`/`Dormtr` (`xormtr`, which is also public). Their bounds and deviations
+are in [docs/design.md](docs/design.md) decision 13. The measurement against
+NumPy is tracked in [#37](https://github.com/go-blas/blas/issues/37) and will
+run through `offload`.
 
 `Ssyevr`/`Dsyevr` (`xsyevr`) compute all or a selected part (`lapack.AllEigenvalues`,
 `ValueRange`, `IndexRange`) of the eigenpairs by MRRR (`xstemr`, `xlarre`, `xlarrv`,

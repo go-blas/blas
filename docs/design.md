@@ -602,7 +602,8 @@ returns.
     at level 1 (`lasr`) where `syevd` uses divide and conquer (`stedc`) with
     level 3 products, and the `sytrd` / `orgtr` trailing updates not using the
     packed GEMM driver. Profiling and those two are the next slices; the
-    contract (the error bounds above) is unchanged by them.
+    contract (the error bounds above) is unchanged by them. Tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 13. **The divide and conquer eigensolver (S2): `Ssyevd`/`Dsyevd` and
     `Sormtr`/`Dormtr`, ported from reference LAPACK 3.12.** `lapack` and
@@ -680,16 +681,14 @@ returns.
     `SMLSIZ` = 4 so that small matrices go through four levels of merges), and
     `FuzzSyevd` with a committed corpus. The coverage gate and `guardmut` apply.
 
-    *Performance: deferred.* The brief asks for `Dsyevd`/`Ssyevd` against `Syev`
-    and NumPy `eigh`/`eigvalsh` at n = 64, 128, 256, 512 on one core, and the
-    rule is to never measure at a 1-minute load above about 8. The load was
-    8.8, 14.4, 16.9 at 09:04 and 13.6, 13.1, 15.1 at 09:16 on 2026-11-29, so no
-    number is published here; the first gap of decision 12 (every `Syev` row is
-    slower than NumPy, whose `eigh` is `syevd`) is exactly what this routine is
-    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison was promised before
-    the v0.7.0 release and v0.7.0 shipped without it: the performance of
-    `Syevd` (and of `Syevr`, v0.10.0) against NumPy is not measured yet, it is
-    deferred with no version promised, and no speed claim is made for either.
+    *Performance: not measured yet.* The brief asks for `Dsyevd`/`Ssyevd`
+    against `Syev` and NumPy `eigh`/`eigvalsh` at n = 64, 128, 256, 512 on one
+    core; the first gap of decision 12 (every `Syev` row is slower than NumPy,
+    whose `eigh` is `syevd`) is exactly what this routine is meant to narrow.
+    The comparison was promised before the v0.7.0 release and v0.7.0 shipped
+    without it, so no speed claim is made for `Syevd` or for `Syevr` (v0.10.0).
+    The measurement, run through `offload`, is tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
     `stein`, `lagtf`, `lagts`, `larnv`, `laruv` (`internal/ref`, both precisions).**
@@ -876,7 +875,8 @@ returns.
     `FuzzLasq2` now also scales the array by 10^-20 .. 10^20 to reach the
     scaling and safe-minimum paths. `FuzzSyevr` (committed corpus under
     `lapack/testdata/fuzz/FuzzSyevr`) covers the argument validation.
-    *Performance: deferred*, as decision 13.
+    *Performance: not measured yet*; tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 17. **Bidiagonal reduction: `Sgebrd`/`Dgebrd`** (step G5 of the gesdd work).
     `internal/ref` gains `Gebd2`, `Labrd` and `Gebrd`, ports of
