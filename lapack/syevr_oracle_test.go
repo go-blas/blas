@@ -1,6 +1,7 @@
 package lapack_test
 
 import (
+	"math"
 	"math/big"
 	"strconv"
 	"testing"
@@ -35,10 +36,63 @@ func kSyevrOrt(n int) int { return 64 * n }
 
 func TestSyevrOracle(t *testing.T) {
 	defer reportCalib(t)
-	t.Run("float64/lapack", func(t *testing.T) { syevrOracleT[float64](t, lapack.Dsyevr) })
-	t.Run("float64/netlib", func(t *testing.T) { syevrOracleT[float64](t, netlib.Dsyevr) })
-	t.Run("float32/lapack", func(t *testing.T) { syevrOracleT[float32](t, lapack.Ssyevr) })
-	t.Run("float32/netlib", func(t *testing.T) { syevrOracleT[float32](t, netlib.Ssyevr) })
+	t.Run("float64/lapack", func(t *testing.T) { syevrOracleT[float64](t, lapack.Dsyevr, 0) })
+	t.Run("float64/netlib", func(t *testing.T) { syevrOracleT[float64](t, netlib.Dsyevr, syevrNetlibFloor[float64]()) })
+	t.Run("float32/lapack", func(t *testing.T) { syevrOracleT[float32](t, lapack.Ssyevr, 0) })
+	t.Run("float32/netlib", func(t *testing.T) { syevrOracleT[float32](t, netlib.Ssyevr, syevrNetlibFloor[float32]()) })
+}
+
+// syevrNetlibFloor is the documented domain of netlib's Syevr for a part of the
+// spectrum: the largest |a(i,j)| at least sqrt(safmin)/eps (netlib.Dsyevr).
+func syevrNetlibFloor[T float]() float64 {
+	var zero T
+	if _, single := any(zero).(float32); single {
+		return 0x1p-40
+	}
+	return 0x1p-459
+}
+
+// TestSyevrNetlibDomain measures the limit netlib documents, on [s cs; cs s]
+// whose eigenvalues are s-cs and s+cs: inside the domain both packages are within
+// the bound; below it, on either side of the reference's RMIN, netlib holds the
+// matrix to be diagonal (dstebz.f:422 after the scaling of dsyevr.f) and lapack
+// does not.
+func TestSyevrNetlibDomain(t *testing.T) {
+	t.Run("float64", func(t *testing.T) {
+		syevrDomainT[float64](t, lapack.Dsyevr, netlib.Dsyevr, 1e-9, 0x1p-484, 0x1p-600)
+	})
+	t.Run("float32", func(t *testing.T) {
+		syevrDomainT[float32](t, lapack.Ssyevr, netlib.Ssyevr, 1e-5, 0x1p-50, 0x1p-100)
+	})
+}
+
+func syevrDomainT[T float](t *testing.T, def, ref syevrFn[T], c float64, outside ...float64) {
+	floor := syevrNetlibFloor[T]()
+	for _, s := range append([]float64{1, floor}, outside...) {
+		d, off := T(s), T(c*s)
+		a0 := []T{d, off, off, d}
+		k := kSyevr(2)
+		norm := fro(symFull(a0, 2, 2, true))
+		exact := bf().Add(oracle.B(d), oracle.B(off))
+		for _, f := range []struct {
+			name string
+			fn   syevrFn[T]
+			ok   bool
+		}{{"lapack", def, true}, {"netlib", ref, s >= floor}} {
+			// The largest eigenvalue, by index and by interval (s, 2s].
+			for _, rng := range []lapack.Range{lapack.IndexRange, lapack.ValueRange} {
+				w, z := make([]T, 2), make([]T, 4)
+				m, info, err := f.fn(lapack.EigenvaluesOnly, rng, uploOf(true), 2, clone(a0), 2, d, 2*d, 2, 2, 0, w, z, 2, make([]int, 4))
+				if err != nil || info != 0 {
+					t.Fatalf("%s s=%g %c: info %d, err %v", f.name, s, rng, info, err)
+				}
+				good := m == 1 && ratio[T](bf().Abs(bf().Sub(oracle.B(w[0]), exact)), norm, k) <= 1
+				if good != f.ok {
+					t.Errorf("%s s=%g %c: m = %d, w = %g, exact %g: within the bound %v, want %v", f.name, s, rng, m, w[0], exact, good, f.ok)
+				}
+			}
+		}
+	}
 }
 
 // syevrBound is gamma_k norm plus the subnormal slack, as ratio forms it.
@@ -101,7 +155,10 @@ func syevrPicks[T float](exact []*big.Float, bound *big.Float, exactDiag bool) [
 	return picks
 }
 
-func syevrOracleT[T float](t *testing.T, syevr syevrFn[T]) {
+// syevrOracleT checks syevr against the exact spectrum. A part of the spectrum of
+// a matrix whose largest |a(i,j)| is below floor is outside the domain of syevr
+// and is left to TestSyevrNetlibDomain.
+func syevrOracleT[T float](t *testing.T, syevr syevrFn[T], floor float64) {
 	rng := newRNG(43)
 	sc := scales[T]()
 	idx := 0
@@ -109,6 +166,11 @@ func syevrOracleT[T float](t *testing.T, syevr syevrFn[T]) {
 		for _, kind := range syevdKinds(n) {
 			// The dense oracle (Jacobi) is run up to 33, as for Syevd.
 			if n == 0 || (n > 33 && kind[:5] != "trid/") {
+				continue
+			}
+			// Under -short (the CI lanes run it with -race) the 256-bit oracle is
+			// spared the dense orders 25 and 26; 33 keeps the blocked reduction.
+			if testing.Short() && (n == 25 || n == 26) && kind[:5] != "trid/" {
 				continue
 			}
 			for _, up := range []bool{true, false} {
@@ -145,9 +207,25 @@ func syevrOracleT[T float](t *testing.T, syevr syevrFn[T]) {
 					if !(r <= 1) {
 						t.Errorf("%s %s: %s: value/bound = %g", what, sel, quantity, r)
 					}
-					record(t, tag[T]("syevr "+quantity), r)
+					path := "lapack"
+					if floor > 0 {
+						path = "netlib"
+					}
+					record(t, tag[T]("syevr "+path+" "+quantity), r)
+				}
+				amax := 0.0
+				for j := 0; j < n; j++ {
+					for i := 0; i < n; i++ {
+						if (up && i <= j) || (!up && i >= j) {
+							amax = max(amax, math.Abs(float64(a0[i+j*lda])))
+						}
+					}
 				}
 				for _, p := range syevrPicks[T](exact, syevrBound[T](norm, k), kind == "trid/zerooff") {
+					part := p.rng == lapack.ValueRange || p.hi-p.lo < n
+					if part && amax < floor {
+						continue
+					}
 					abstols := []float64{0}
 					// Above 2 n eps, Stemr no longer tries for relative accuracy.
 					if p.rng == lapack.AllEigenvalues && s == 1 {

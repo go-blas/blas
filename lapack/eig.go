@@ -265,6 +265,13 @@ const (
 // Dormtr applying the reflectors), for a part of them bisection (DSTEBZ) and, with
 // the eigenvectors, inverse iteration (DSTEIN), which is also the fallback when
 // DSTEMR fails. abstol is the absolute tolerance of the bisection. a is destroyed.
+//
+// A departure from DSYEVR: a matrix whose largest |a(i,j)| is below
+// sqrt(safmin)/eps (2**-459 in float64, 2**-40 in float32) or above the
+// reference's RMAX is brought into [1, 2) by a power of two, where DSYEVR scales
+// only to sqrt(safmin/eps) and then loses the accuracy of a part of the spectrum
+// (netlib.Dsyevr keeps that behaviour). All the m eigenvalues are scaled back,
+// also when info > 0.
 // m is the number of eigenvalues found, w (n) holds them in increasing order, z
 // (ldz x m, ldz >= n) the eigenvectors, and isuppz (2 m) the support of those the
 // MRRR algorithm computed (the indices of the first and last nonzero components of
@@ -299,7 +306,7 @@ func syevr[T real](name string, kn *ref.Kern[T], jobz Jobz, rng Range, up blas.U
 	if p := check.SyevrLens(wantz, byte(rng), n, lda, il, iu, ldz, len(a), len(w), len(z), len(isuppz)); p != 0 { // guard
 		return 0, -p, argErr(name, p)
 	}
-	m, info := ref.Syevr(kn, func(int) int { return ormNB }, wantz, byte(rng), up == blas.Upper, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
+	m, info := ref.Syevr(kn, func(int) int { return ormNB }, false, wantz, byte(rng), up == blas.Upper, n, a, lda, vl, vu, il, iu, abstol, w, z, ldz, isuppz)
 	return m, info, nil
 }
 

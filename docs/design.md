@@ -848,8 +848,25 @@ returns.
     residual 1.98 (float64), 1.85 (float32), K = 10; orthogonality 22.6 and 16.9,
     K = 100.
 
-    *Departures from the reference,* all on input the reference loops or
-    crashes on (a NaN or an infinity), none on finite well-posed input:
+    *Departure on finite input: the scaling* (`lapack` only; `netlib` keeps the
+    reference's). `dsyevr.f` multiplies by `sigma` up to `rmin =
+    sqrt(safmin/eps)` or down to `rmax`. That is not enough at the lower end:
+    `dstebz.f:422` (`Larrd`, `Stebz`) splits where `(d_j d_{j-1}) ulp^2 + safmin >
+    e_{j-1}^2`, and `dstein.f` (`:371`, `:407`) has the same absolute floors, so
+    below `sqrt(safmin)/eps` (2^-459 in float64, 2^-40 in float32, above `rmin`
+    in float64) off-diagonals that matter are dropped. Reference LAPACK 3.12.0,
+    compiled with gfortran 16.2, returns the diagonal entry for the 2x2 matrix
+    `s [1 1e-9; 1e-9 1]`, `il = iu = 2`, `s = 2^-600`, and 19 eigenvalues
+    instead of 12 for a RANGE 'V' selection on a clustered n = 24 matrix at
+    `s = 1e-300`, both with `info = 0`. When the largest entry is finite, nonzero
+    and outside `[sqrt(safmin)/eps, rmax]`, `ref.Syevr` scales by `2^-ilogb(anrm)`
+    (exact, so no rounding is added), with `abstol`, `vl` and `vu` following
+    (`syevr_scale.go`). Inside that interval the results are the reference's.
+    `TestSyevrNetlibDomain` measures the limit on both packages; `TestSyevrOracle`
+    checks `netlib`'s subset selections only above it.
+
+    *Departures on input the reference loops or crashes on* (a NaN or an
+    infinity):
     (1) `Larrb` and `Larrj`: the two loops that widen `[left, right]` until it
     holds the wanted eigenvalue are unbounded in `dlarrb.f`/`dlarrj.f` and spin
     forever on a NaN; they stop after `widenMax` (4096) doublings of the step (a

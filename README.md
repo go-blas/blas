@@ -74,7 +74,8 @@ reference BLAS 3.12 (`dgemm.f`, `sgemm.f`, `dgemv.f`, `sgemv.f`, `ddot.f`,
 precision twins), in the reference's loop order and without fused multiply-add,
 so the results are the same on every architecture. They are the equality oracle
 of the tests and a public option for callers who need the reference's exact
-rounding. They are not fast.
+rounding. They are not fast. Being exact ports, they also keep the reference's
+domain limits (see `Syevr` below).
 
 ## LAPACK: LU and Cholesky (since v0.4.0)
 
@@ -149,6 +150,16 @@ run through `offload`.
 `isuppz`. Where MRRR reports failure on a tight cluster (the reference does too),
 the driver falls back to bisection and inverse iteration, as the reference does.
 Bounds, measured ratios and departures: [docs/design.md](docs/design.md) decision 16.
+
+One departure changes results on valid input. When the largest entry of the
+matrix is below `sqrt(safmin)/eps` (about `6.7e-139` for `Dsyevr`, `9.1e-13` for
+`Ssyevr`) or above `xsyevr`'s `rmax`, `lapack` scales by an exact power of two to
+bring it near 1, then scales the eigenvalues back. **`netlib` keeps the
+reference's scaling and is only reliable above that threshold:** below it, a
+selection (`ValueRange`, or an `IndexRange` shorter than `n`) can return a wrong
+number of eigenvalues or wrong values with `info = 0`, because bisection splits
+the matrix on off-diagonals whose squares underflow (`dstebz.f:422`). Reference
+LAPACK 3.12.0 does the same.
 
 ## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
 

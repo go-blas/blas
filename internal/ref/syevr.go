@@ -1,5 +1,7 @@
 package ref
 
+import "math"
+
 // SyevrOrmNB is the block size DORMQL/DORMQR end with when DSYEVR calls DORMTR on
 // ncols columns with the workspace a caller gets from the workspace query,
 // LWORK = max((NB+1)*n, 26n), NB = 32 (dsyevr.f:430-432): DORMTR is left
@@ -35,7 +37,11 @@ func SyevrOrmNB(n, ncols int) int {
 //
 // ormNB(ncols) is the block size handed to Ormtr: the lapack package returns its
 // seam, netlib SyevrOrmNB(n, ncols), the size the reference ends with.
-func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, wantz bool, rng byte, upper bool, n int, a []T, lda int, vl, vu T, il, iu int, abstol T, w, z []T, ldz int, isuppz []int) (m, info int) {
+//
+// refScale keeps the scaling of dsyevr.f, with its domain: a part of the spectrum
+// is accurate only when the largest entry of a is at least sqrt(safmin)/eps. It is
+// what netlib asks for; otherwise the scaling is that of syevr_scale.go.
+func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, refScale, wantz bool, rng byte, upper bool, n int, a []T, lda int, vl, vu T, il, iu int, abstol T, w, z []T, ldz int, isuppz []int) (m, info int) {
 	alleig := rng == 'A'
 	valeig := rng == 'V'
 	if n == 1 {
@@ -61,35 +67,52 @@ func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, wantz bool, rng byte
 	rmin := sqrt(smlnum)
 	rmax := fminF(sqrt(bignum), T(1/sqrt(sqrt(safmin))))
 
-	// Scale the matrix to the allowable range, if necessary.
+	// Scale the matrix to the allowable range, if necessary: by sigma as dsyevr.f
+	// does (refScale), or by 2**k (syevr_scale.go).
 	iscale := false
 	abstll := abstol
 	vll, vuu := vl, vu
 	var sigma T
+	k := 0
 	anrm := Lansy(upper, n, a, lda)
-	if anrm > 0 && anrm < rmin {
+	switch {
+	case !refScale && anrm-anrm == 0:
+		k = syevrScaleExp(anrm, rmax)
+	case anrm > 0 && anrm < rmin:
 		iscale = true
 		sigma = T(rmin / anrm)
-	} else if anrm > rmax {
+	case anrm > rmax:
 		iscale = true
 		sigma = T(rmax / anrm)
 	}
-	if iscale {
-		if upper {
-			for j := 1; j <= n; j++ {
-				Scal(j, sigma, a[(j-1)*lda:], 1)
+	if iscale || k != 0 {
+		for j := 1; j <= n; j++ {
+			col := a[(j-1)*lda : (j-1)*lda+j] // the upper triangle
+			if !upper {
+				col = a[(j-1)+(j-1)*lda : (j-1)*lda+n]
 			}
-		} else {
-			for j := 1; j <= n; j++ {
-				Scal(n-j+1, sigma, a[(j-1)+(j-1)*lda:], 1)
+			if iscale {
+				Scal(len(col), sigma, col, 1)
+			} else {
+				ldexpVec(col, k)
 			}
 		}
+	}
+	if iscale {
 		if abstol > 0 {
 			abstll = T(abstol * sigma)
 		}
 		if valeig {
 			vll = T(vl * sigma)
 			vuu = T(vu * sigma)
+		}
+	}
+	if k != 0 {
+		if abstol > 0 {
+			abstll = min(T(math.Ldexp(float64(abstol), k)), T(4*n))
+		}
+		if valeig {
+			vll, vuu = syevrScaleInterval(vl, vu, k, n)
 		}
 	}
 
@@ -163,6 +186,11 @@ func Syevr[T Float](kn *Kern[T], ormNB func(ncols int) int, wantz bool, rng byte
 			imax = max(0, min(m, info-1))
 		}
 		Scal(imax, T(1/sigma), w, 1)
+	}
+	// A departure: all the m eigenvalues are rescaled, also when Stein failed
+	// (its failure concerns vectors).
+	if k != 0 {
+		ldexpVec(w[:m], -k)
 	}
 	// Sort the eigenvalues, with the eigenvectors, if they are not in order.
 	if wantz {
