@@ -215,21 +215,25 @@ jobs:
   # The guard mutation check: every `// guard` line of the library, disabled in
   # turn, must fail the tests by an assertion (not by a panic, not pass).
   guards:
-    name: guards killed by mutation (shard ${{ matrix.shard }}/4)
+    name: guards killed by mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # One shard took about 5 s per guard, 316 of them: 40 minutes was not
-    # enough in one job. Four shards partition the list (guardmut -shard).
+    # One job cannot hold the list (several seconds a guard, hundreds of
+    # guards), and four shards ran 17 to 30 minutes of the 30 allowed. Eight
+    # shards partition the list by guard position (guardmut -shard), which
+    # leaves each about half of the limit. The count is the length of the
+    # matrix list (strategy.job-total); TestCIShards in guardmut checks that
+    # the list is 0 to n-1.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.3
-      - run: cd internal/cmd && go run ./guardmut -root ../.. -shard ${{ matrix.shard }}/4
+      - run: cd internal/cmd && go run ./guardmut -root ../.. -shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Fuzz smoke: every target for a few seconds, with the committed corpus
   # (testdata/fuzz) replayed first by `go test`.
@@ -258,6 +262,9 @@ jobs:
       # release (wfaudit go-run-version, fleettools#497).
       - run: go tool -modfile=internal/cmd/go.mod govulncheck ./...
 
+  # These lanes (and arch-386) run without -short, so they also run
+  # TestNetlibIsNotFused/instructions, which reads the listing of netlib
+  # cross-compiled for every architecture whose compiler fuses.
   # Native per-arch execution. amd64/arm64 have GitHub-hosted runners, so the
   # generated assembly runs natively. Each regenerates the committed .s via
   # go-asmgen and fails if it is stale, then vets/builds/runs the suite.

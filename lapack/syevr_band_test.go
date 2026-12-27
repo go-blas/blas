@@ -65,8 +65,8 @@ func TestSyevrNetlibSteinLimit(t *testing.T) {
 	})
 	// In float64 the failure is shown on the uniform matrix of order 100 (seed
 	// 404), not on that of order 50 (seed 13). The outcome is a property of the
-	// input bits, which TestFixtureBits pins: netlib does not depend on the
-	// platform.
+	// input bits: TestFixtureBits pins those of every matrix used here, and
+	// netlib computes the same on every architecture.
 	t.Run("float64", func(t *testing.T) {
 		for _, s := range []float64{0x1p-400, 0x1p-20} {
 			syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 50, 13, s, steinUniformOnly)

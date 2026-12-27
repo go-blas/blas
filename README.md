@@ -74,7 +74,10 @@ reference BLAS 3.12 (`dgemm.f`, `sgemm.f`, `dgemv.f`, `sgemv.f`, `ddot.f`,
 `daxpy.f`, `dscal.f`, `dnrm2.f90`, `dasum.f`, `idamax.f`, `dtrsm.f`, `dtrmm.f`,
 `dsyrk.f`, `dsyr2k.f`, `dsymm.f` and their single
 precision twins), in the reference's loop order and without fused multiply-add,
-so the results are the same on every architecture. "Exact option" means this: the
+so the results are the same on every architecture. Where the LAPACK routines
+need a logarithm or a cosine they use a Go port whose products are unfused too,
+because Go's `math.Log` and `math.Cos` do not round alike on every architecture.
+"Exact option" means this: the
 arithmetic of the reference source, operation by operation. It does not mean an
 exact (error-free) result, nor bit equality with a reference binary that its
 Fortran compiler was free to contract or reorder. The ports are the equality

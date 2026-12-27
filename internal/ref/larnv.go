@@ -1,7 +1,5 @@
 package ref
 
-import "math"
-
 // laruvMM is the table MM of dlaruv.f/slaruv.f (Reference-LAPACK 3.12.0): row i
 // holds the 12-bit limbs, most significant first, of a**i mod 2**48 for the
 // multiplier a = 33952834046453, so that a seed can be advanced by i steps at
@@ -208,9 +206,9 @@ func Larnv[T Float](idist int, seed *[4]int, n int, x []T) {
 			}
 		case 3:
 			for i := 0; i < il; i++ {
-				m := T(math.Log(float64(u[2*i])))
+				m := T(logE(float64(u[2*i])))
 				s := sqrt(T(-2 * m))
-				c := T(math.Cos(float64(T(T(twopi) * u[2*i+1]))))
+				c := T(cosE(float64(T(T(twopi) * u[2*i+1]))))
 				x[iv+i] = T(s * c)
 			}
 		}

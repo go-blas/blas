@@ -1,7 +1,5 @@
 package ref
 
-import "math"
-
 // Larre is xLARRE (dlarre.f): given the symmetric tridiagonal matrix with
 // diagonal d (n) and off-diagonal e (n; e[n-1] is scratch), it splits the
 // matrix into unreduced blocks, and for each block chooses a shift sigma and
@@ -348,7 +346,7 @@ func Larre[T Float](rng byte, n int, vl, vu T, il, iu int, d, e, e2 []T, rtol1, 
 			}
 		} else {
 			// dqds on the representation.
-			rtol := T(T(math.Log(float64(in))) * 4 * eps)
+			rtol := T(T(logE(float64(in))) * 4 * eps)
 			j := ibegin
 			for i := 1; i <= in-1; i++ {
 				work[2*i-2] = abs(d[j-1])
