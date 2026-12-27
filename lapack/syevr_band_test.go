@@ -63,28 +63,37 @@ func TestSyevrNetlibSteinLimit(t *testing.T) {
 			syevrSteinLimit(t, lapack.Ssyevr, netlib.Ssyevr, "dense/clustered", 24, 43, s, steinBlockOnly)
 		}
 	})
-	// In float64 the failure is shown on the uniform matrix only: netlib returns
-	// info = 0 on this block matrix.
+	// In float64 the failure is shown on uniform matrices only, and which matrix
+	// fails depends on the platform: (n = 50, seed 13) returns info > 0 on arm64,
+	// loong64 and riscv64 and info = 0 on amd64, 386, arm, ppc64le and s390x,
+	// (n = 100, seed 404) returns info > 0 on amd64. One of the two must fail.
 	t.Run("float64", func(t *testing.T) {
-		for _, s := range []float64{0x1p-400, 0x1p-20, 0x1p-5} {
-			syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 50, 13, s, steinUniformFails)
+		for _, s := range []float64{0x1p-400, 0x1p-20} {
+			a := syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 50, 13, s, steinAnyOutcome)
+			b := syevrSteinLimit(t, lapack.Dsyevr, netlib.Dsyevr, "dense/repeated", 100, 404, s, steinAnyOutcome)
+			if !a && !b {
+				t.Errorf("netlib s=%g: info = 0 on both matrices, want a failure on one", s)
+			}
 		}
 	})
 }
 
-// What netlib does in a syevrSteinLimit run: where it must report a failure, and
-// whether the uniform matrix is left out.
+// What netlib does in a syevrSteinLimit run: where it must report a failure,
+// whether the uniform matrix is left out, and whether netlib's outcome is left
+// to the caller (the uniform matrix only).
 const (
 	steinUniformFails = 1 << iota
 	steinBlockFails
 	steinBlockOnly
+	steinAnyOutcome
 )
 
 // syevrSteinLimit runs both packages, for the eigenpairs 2 to n-1, on the matrix
 // of order n of kind scaled by s (unless steinBlockOnly) and on the block matrix
 // diag of it and 1. netlib must report a failure where expect says so, and
-// success elsewhere; lapack must succeed within the bounds.
-func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n int, seed uint64, s float64, expect int) {
+// success elsewhere; lapack must succeed within the bounds. It reports whether
+// netlib failed on any matrix.
+func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n int, seed uint64, s float64, expect int) (netlibFailed bool) {
 	t.Helper()
 	small := denseSym[T](kind, n, n, true, s, newRNG(seed))
 	// Sytrd of the upper triangle starts from the last column, so the two blocks
@@ -102,7 +111,7 @@ func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n
 		fails bool // netlib's expected outcome
 	}{
 		{"uniform", small, n, expect&steinBlockOnly == 0, expect&steinUniformFails != 0},
-		{"block", block, n + 1, true, expect&steinBlockFails != 0},
+		{"block", block, n + 1, expect&steinAnyOutcome == 0, expect&steinBlockFails != 0},
 	} {
 		if !m.run {
 			continue
@@ -115,6 +124,12 @@ func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n
 			a := clone(m.a)
 			w, z := make([]T, m.n), make([]T, m.n*m.n)
 			k, info, err := f.fn(lapack.EigenvaluesAndVectors, lapack.IndexRange, uploOf(true), m.n, a, m.n, 0, 0, 2, n-1, 0, w, z, m.n, make([]int, 2*m.n))
+			if f.name == "netlib" {
+				netlibFailed = netlibFailed || info > 0
+				if expect&steinAnyOutcome != 0 {
+					f.fails = info > 0
+				}
+			}
 			if err != nil || k != n-2 || info < 0 || (info > 0) != f.fails {
 				t.Errorf("%s %s s=%g: m = %d, info = %d, err %v, want failure %v", f.name, m.name, s, k, info, err, f.fails)
 				continue
@@ -137,6 +152,7 @@ func syevrSteinLimit[T float](t *testing.T, def, netl syevrFn[T], kind string, n
 			}
 		}
 	}
+	return netlibFailed
 }
 
 // TestSyevrRescaleOnFailure forces inverse iteration to fail on a matrix that

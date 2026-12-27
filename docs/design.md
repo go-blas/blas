@@ -871,8 +871,10 @@ returns.
     in the reference. `netlib` keeps the reference's iteration, so there the
     threshold is necessary and not sufficient. The failure is not monotonic in
     the scale: the same float32 matrix beside an entry 1 returns `info = 0` at
-    2^-60 and 2^-100. In float64 the failure is measured with `dsyevr` on a
-    repeated-eigenvalue matrix of order 50 scaled by 2^-400, 2^-20 or 2^-5.
+    2^-60 and 2^-100. In float64 the failure is measured with `dsyevr` on
+    repeated-eigenvalue matrices scaled by 2^-400 or 2^-20, and which matrix
+    fails depends on the platform: the one of order 50 (seed 13) on arm64,
+    loong64 and riscv64, not on amd64, where one of order 100 (seed 404) does.
     `TestSyevrNetlibDomain` and `TestSyevrNetlibSteinLimit` measure the two
     limits; `TestSyevrOracle` and `TestSyevrOracleBand` check `netlib`'s subset
     selections only above the first, and in the band with eigenvalues only.
