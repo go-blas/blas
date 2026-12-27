@@ -602,7 +602,8 @@ returns.
     at level 1 (`lasr`) where `syevd` uses divide and conquer (`stedc`) with
     level 3 products, and the `sytrd` / `orgtr` trailing updates not using the
     packed GEMM driver. Profiling and those two are the next slices; the
-    contract (the error bounds above) is unchanged by them.
+    contract (the error bounds above) is unchanged by them. Tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 13. **The divide and conquer eigensolver (S2): `Ssyevd`/`Dsyevd` and
     `Sormtr`/`Dormtr`, ported from reference LAPACK 3.12.** `lapack` and
@@ -690,6 +691,8 @@ returns.
     the v0.7.0 release and v0.7.0 shipped without it: the performance of
     `Syevd` (and of `Syevr`, v0.10.0) against NumPy is not measured yet, it is
     deferred with no version promised, and no speed claim is made for either.
+    The measurement, with that of `Syev`, is tracked in
+    [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
 14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
     `stein`, `lagtf`, `lagts`, `larnv`, `laruv` (`internal/ref`, both precisions).**

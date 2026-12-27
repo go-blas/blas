@@ -4,7 +4,9 @@ Pure-Go BLAS with the Fortran reference signatures, column-major: real
 (`float32`/`float64`) level 1, gemv and level 3 (gemm, trsm, trmm, syrk, syr2k,
 symm), with a SIMD GEMM on six
 architectures, and the first LAPACK routines (LU and Cholesky with their
-solves since v0.4.0; QR since v0.5.0), error bounds stated per routine, and a netlib-exact option. Complex
+solves since v0.4.0; QR since v0.5.0; the symmetric eigensolvers `Syev` since
+v0.6.0, `Syevd` since v0.7.0 and `Syevr` since v0.10.0), error bounds stated per
+routine, and a netlib-exact option. Complex
 (c/z) BLAS and the rest of LAPACK are next.
 
 ```go
@@ -17,7 +19,7 @@ err := blas.Dgemm(blas.NoTrans, blas.NoTrans, m, n, k, 1, a, lda, b, ldb, 0, c, 
 
 ## Status
 
-First release line, real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.10.0):
+Real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.10.0):
 
 | Level | Routines (`S` and `D`) |
 |---|---|
@@ -114,7 +116,7 @@ blocked form keeps the Householder analysis, with changed constants); `netlib`
 has `dgeqrf.f`, `dgeqr2.f`, `dlarfg.f`, `dlarf.f`, `dlarft.f`, `dlarfb.f`,
 `dorgqr.f`, `dorg2r.f`, `dormqr.f`, `dorm2r.f` ports.
 
-### Symmetric eigensolver (v0.6.0)
+### Symmetric eigensolvers: `Syev` (v0.6.0), `Syevd` (v0.7.0), `Syevr` (v0.10.0)
 
 ```go
 // Eigenvalues of the symmetric matrix in the uplo triangle of a, ascending in w;
