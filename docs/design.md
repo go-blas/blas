@@ -721,8 +721,13 @@ returns.
     [0, 2200] (the reference takes `INT` of a NaN or of an infinity for a NaN or
     infinite entry). `Laebz` returns the queue length reached when it overflows
     (the reference leaves it unset). The Fortran `MAX`/`MIN` ignore a NaN
-    argument, as `fmaxF`/`fminF` do, and `Larnv` with `IDIST = 3` uses the
-    float64 math functions in both precisions. `Stein` starts from the fixed seed
+    argument, as `fmaxF`/`fminF` do, and `Larnv` with `IDIST = 3` uses float64
+    functions in both precisions. The logarithm (`Larnv`, `Larre`, `Larrv`,
+    `Stebz`) and the cosine (`Larnv`) are the ports in `internal/ref/elementary.go`.
+    Asserted against `math/big`: the logarithm is below 1 ulp; the cosine is
+    within 2^-52 absolute, and within 2 ulp where `|cos x| >= 1/4`, but about
+    12 ulp off in relative terms next to its zeros (as `math.Cos`). `math.Log` and `math.Cos` give different bits on arm64
+    and amd64, and the tolerances and `ITMAX` derived from them must not. `Stein` starts from the fixed seed
     (1,1,1,1) of the reference, so it is deterministic. `MaxItsStein` is a test
     hook for the `INFO > 0` path.
 

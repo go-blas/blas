@@ -1,7 +1,5 @@
 package ref
 
-import "math"
-
 // fminF is the Fortran MIN of two reals as gfortran compiles it: a NaN argument
 // is ignored (see fmaxF).
 func fminF[T Float](a, b T) T {
@@ -20,7 +18,7 @@ func fminF[T Float](a, b T) T {
 // computed in float64 for both precisions: it is a count, and the only values it
 // can change are those at an exact power of two.
 func itmaxFor[T Float](hi, lo T) int {
-	q := (math.Log(float64(hi)) - math.Log(float64(lo))) / math.Log(2)
+	q := (logE(float64(hi)) - logE(float64(lo))) / logE(2)
 	if !(q >= 0) { // NaN or negative
 		q = 0
 	}

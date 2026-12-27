@@ -1,7 +1,5 @@
 package ref
 
-import "math"
-
 // Larrv is xLARRV (dlarrv.f): the eigenvectors of the symmetric tridiagonal
 // matrix T = L D L^T + sigma I (one representation per unreduced block, as
 // computed by Larre), for the eigenvalue approximations w(dol..dou) of the m
@@ -255,7 +253,7 @@ func Larrv[T Float](n int, vl, vu T, d, l []T, pivmin T, isplit []int, m, dol, d
 					} else {
 						// Eigenvector of a singleton.
 						iter := 0
-						tol := T(T(4*T(math.Log(float64(in)))) * eps)
+						tol := T(T(4*T(logE(float64(in)))) * eps)
 						k := newfst
 						windex := wbegin + k - 1
 						windmn := max(windex-1, 1)
