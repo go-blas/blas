@@ -207,3 +207,30 @@ func benchOrmqr[T float](b *testing.B, impls []qimpl[T], n int) {
 		})
 	}
 }
+
+// Gebrd: n x n matrices, 8n^3/3 flops.
+
+func BenchmarkGebrd(b *testing.B) {
+	for _, n := range benchSizes {
+		b.Run("float64/n="+strconv.Itoa(n), func(b *testing.B) { benchGebrd(b, bimpls64, n) })
+		b.Run("float32/n="+strconv.Itoa(n), func(b *testing.B) { benchGebrd(b, bimpls32, n) })
+	}
+}
+
+func benchGebrd[T float](b *testing.B, impls []bimpl[T], n int) {
+	a0 := general[T](newRNG(1), n, n, n)
+	for _, im := range impls {
+		b.Run(im.name, func(b *testing.B) {
+			a := make([]T, len(a0))
+			d, e, tauq, taup := make([]T, n), make([]T, n-1), make([]T, n), make([]T, n)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				copy(a, a0)
+				if err := im.gebrd(n, n, a, n, d, e, tauq, taup); err != nil {
+					b.Fatal(err)
+				}
+			}
+			report(b, 8*float64(n)*float64(n)*float64(n)/3)
+		})
+	}
+}

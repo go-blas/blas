@@ -140,11 +140,9 @@ func offIdentity(q bm) bm {
 	return p
 }
 
-// checkBrd asserts, for the result (a, d, e, tauq, taup) of the reduction of a0:
-// the reference's layout, ||A - Q B P**T||_F <= g ||A||_F, ||Q**T Q - I||_F <= g
-// and ||P**T P - I||_F <= g, with g = qrGamma(m, n). It returns the largest share
-// of its bound that one of the three used.
-func checkBrd[T float](t *testing.T, a0, a []T, m, n, lda int, d, e, tauq, taup []T) float64 {
+// checkBrdLayout asserts the reference's layout of the result: d and e are the
+// diagonals of a, and the reflector with an empty vector is the identity.
+func checkBrdLayout[T float](t *testing.T, a []T, m, n, lda int, d, e, tauq, taup []T) {
 	t.Helper()
 	k := min(m, n)
 	for i := 0; i < k; i++ {
@@ -161,22 +159,50 @@ func checkBrd[T float](t *testing.T, a0, a []T, m, n, lda int, d, e, tauq, taup 
 			t.Fatalf("%dx%d: off-diagonal %d of A = %g, e = %g", m, n, i, a[at], e[i])
 		}
 	}
-	// The reflector with an empty vector is the identity.
 	if m >= n && taup[n-1] != 0 {
 		t.Fatalf("%dx%d: taup(n) = %g, want 0", m, n, taup[n-1])
 	}
 	if m < n && tauq[m-1] != 0 {
 		t.Fatalf("%dx%d: tauq(m) = %g, want 0", m, n, tauq[m-1])
 	}
+}
+
+// checkBrd asserts, for the result (a, d, e, tauq, taup) of the reduction of a0:
+// the reference's layout, ||A - Q B P**T||_F <= g ||A||_F + slack,
+// ||Q**T Q - I||_F <= g and ||P**T P - I||_F <= g, with g = qrGamma(m, n) and
+// slack 0 unless given. It returns the largest share of its bound that one of
+// the three used.
+//
+// What g is: Higham, Accuracy and Stability of Numerical Algorithms, ch. 19,
+// bounds the backward error of r Householder reflectors of length p by a term of
+// order r gamma_{cp}, c a small unspecified integer. The reduction applies
+// min(m, n) reflectors from each side, so that worst case grows like
+// min(m, n) (m + n) u. The linear gamma_{8(m+n)+16} asserted here does not follow
+// from it: it is the tested constant of the QR tests (see qrGamma), below the
+// worst case in large dimensions, so asserting it claims more than the theorem
+// does, on the matrices tested.
+func checkBrd[T float](t *testing.T, a0, a []T, m, n, lda int, d, e, tauq, taup []T, slack ...*big.Float) float64 {
+	t.Helper()
+	checkBrdLayout(t, a, m, n, lda, d, e, tauq, taup)
 	q, b, p := brdFactors(a, m, n, lda, d, e, tauq, taup)
 	g := qrGamma[T](m, n)
 	a0b := toBM(a0, m, n, lda)
 	res := sub(a0b, mul(mul(q, b), p.T()))
-	one := bf().SetInt64(1)
-	froBound(t, "A - Q B P'", res, fro(a0b), g)
+	limit := bf().Mul(g, fro(a0b))
+	for _, s := range slack {
+		limit.Add(limit, s)
+	}
+	if r := fro(res); r.Cmp(limit) > 0 {
+		t.Fatalf("%dx%d: ||A - Q B P'||_F = %s exceeds the bound %s", m, n, r.Text('g', 5), limit.Text('g', 5))
+	}
 	orthBound(t, "Q", q, g)
 	orthBound(t, "P", p, g)
-	return max(brdRatio(res, fro(a0b), g), brdRatio(offIdentity(q), one, g), brdRatio(offIdentity(p), one, g))
+	ratio := 0.0
+	if limit.Sign() != 0 {
+		ratio, _ = bf().Quo(fro(res), limit).Float64()
+	}
+	one := bf().SetInt64(1)
+	return max(ratio, brdRatio(offIdentity(q), one, g), brdRatio(offIdentity(p), one, g))
 }
 
 // brdShapes are qrShapes and, under the reference's block size only, a tall and a
@@ -243,7 +269,26 @@ func TestGebrdFullPanel(t *testing.T) {
 		k := min(m, n)
 		d, e := make([]float64, k), make([]float64, k-1)
 		tauq, taup := make([]float64, k), make([]float64, k)
+		for i := range k {
+			tauq[i], taup[i] = sentinel, sentinel
+		}
 		lapack.LabrdFull(m, n, a, m, d, e, tauq, taup)
+		// dlabrd.f leaves the scalar of the empty reflector unreferenced (TAUP(N)
+		// for m >= n, TAUQ(M) for m < n): it must still be the sentinel, and every
+		// other one must have been written.
+		empty, other := taup, tauq
+		if m < n {
+			empty, other = tauq, taup
+		}
+		if empty[k-1] != sentinel {
+			t.Fatalf("%dx%d: DLABRD wrote %g for the empty reflector", m, n, empty[k-1])
+		}
+		for i := range k {
+			if other[i] == sentinel || (i < k-1 && empty[i] == sentinel) {
+				t.Fatalf("%dx%d: scalar %d not written", m, n, i)
+			}
+		}
+		empty[k-1] = 0 // the identity, for the factors
 		// Labrd leaves the unit elements of the reflectors in a.
 		for i := range k {
 			a[i+i*m] = d[i]
