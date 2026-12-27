@@ -686,8 +686,10 @@ returns.
     8.8, 14.4, 16.9 at 09:04 and 13.6, 13.1, 15.1 at 09:16 on 2026-11-29, so no
     number is published here; the first gap of decision 12 (every `Syev` row is
     slower than NumPy, whose `eigh` is `syevd`) is exactly what this routine is
-    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison is measured before
-    the v0.7.0 release.
+    meant to narrow. The NumPy `eigh`/`eigvalsh` comparison was promised before
+    the v0.7.0 release and v0.7.0 shipped without it: the performance of
+    `Syevd` (and of `Syevr`, v0.10.0) against NumPy is not measured yet, it is
+    deferred with no version promised, and no speed claim is made for either.
 
 14. **The bisection and inverse iteration fallback of `syevr`: `stebz`, `laebz`,
     `stein`, `lagtf`, `lagts`, `larnv`, `laruv` (`internal/ref`, both precisions).**

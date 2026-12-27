@@ -17,7 +17,7 @@ err := blas.Dgemm(blas.NoTrans, blas.NoTrans, m, n, k, 1, a, lda, b, ldb, 0, c, 
 
 ## Status
 
-First release line, real routines only (the LAPACK rows since v0.4.0, v0.5.0 and v0.6.0):
+First release line, real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.10.0):
 
 | Level | Routines (`S` and `D`) |
 |---|---|
