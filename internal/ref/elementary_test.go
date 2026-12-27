@@ -81,3 +81,20 @@ func TestElementarySpecial(t *testing.T) {
 		}
 	}
 }
+
+var benchSink float64
+
+func BenchmarkElementary(b *testing.B) {
+	for _, f := range []struct {
+		name string
+		fn   func(float64) float64
+	}{{"logE", logE}, {"mathLog", math.Log}, {"cosE", cosE}, {"mathCos", math.Cos}} {
+		b.Run(f.name, func(b *testing.B) {
+			x := 0.5
+			for b.Loop() {
+				benchSink = f.fn(x)
+				x += 1e-7
+			}
+		})
+	}
+}
