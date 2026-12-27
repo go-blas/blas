@@ -233,6 +233,7 @@ func TestGemmExactIntegers(t *testing.T) {
 // and a fused one differ, and netlib must give the unfused one on every
 // architecture (arm64's compiler fuses x*y+z by default).
 func TestNetlibIsNotFused(t *testing.T) {
+	t.Run("instructions", testNoFusedInstruction)
 	t.Run("float64", func(t *testing.T) {
 		x := 1 + math.Ldexp(1, -27) // x*x = 1 + 2^-26 + 2^-54, the last term lost when rounded
 		c := []float64{-(1 + math.Ldexp(1, -26))}

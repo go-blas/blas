@@ -98,7 +98,7 @@ func Larrj[T Float](n int, d, e2 []T, ifirst, ilast int, rtol T, offset int, w, 
 			next := iwork[k-2]
 			left := work[k-2]
 			right := work[k-1]
-			mid := T(0.5) * (left + right)
+			mid := T(T(0.5) * (left + right)) // T(): no FMA, here or in larrjCount
 			width := right - mid
 			tmp := fmaxF(abs(left), abs(right))
 			if width < T(rtol*tmp) || iter == maxitr {
@@ -130,7 +130,7 @@ func Larrj[T Float](n int, d, e2 []T, ifirst, ilast int, rtol T, offset int, w, 
 		k := 2 * i
 		ii := i - offset
 		if iwork[k-2] == 0 {
-			w[ii-1] = T(0.5) * (work[k-2] + work[k-1])
+			w[ii-1] = T(T(0.5) * (work[k-2] + work[k-1]))
 			werr[ii-1] = work[k-1] - w[ii-1]
 		}
 	}

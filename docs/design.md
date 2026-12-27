@@ -59,9 +59,12 @@ returns.
 6. **`netlib` is a public exact option.** Plain-Go ports of reference BLAS 3.12
    (Reference-LAPACK/lapack, tag `v3.12.0`, `BLAS/SRC`), in netlib's loop order
    and without FMA: every product is wrapped in an explicit conversion, which
-   the Go specification says forbids fusing (arm64, ppc64le, riscv64 and s390x
-   fuse `x*y+z` otherwise); `TestNetlibIsNotFused` pins it with an operand pair
-   on which fused and unfused differ. Ported files: `dgemm.f`, `sgemm.f`,
+   the Go specification says forbids fusing (arm64, loong64, ppc64le, riscv64,
+   s390x and amd64 at `GOAMD64=v3` fuse `x*y+z` otherwise);
+   `TestNetlibIsNotFused` pins it twice: with an operand pair on which fused and
+   unfused differ, and by compiling `netlib` for those six architectures and
+   refusing any fused instruction in `netlib` or in the `internal/ref` routines
+   it instantiates. Ported files: `dgemm.f`, `sgemm.f`,
    `dgemv.f`, `sgemv.f`, `ddot.f`, `sdot.f`, `daxpy.f`, `saxpy.f`, `dscal.f`,
    `sscal.f`, `dnrm2.f90`, `snrm2.f90`, `dasum.f`, `sasum.f`, `idamax.f`,
    `isamax.f`, and (decision 9) `dtrsm.f`, `strsm.f`, `dtrmm.f`, `strmm.f`,
