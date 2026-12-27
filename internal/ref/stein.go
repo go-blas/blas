@@ -1,5 +1,7 @@
 package ref
 
+import "math"
+
 // MaxItsStein is MAXITS of dstein.f/sstein.f, the number of inverse iterations
 // tried per eigenvector before the iterate is accepted as it stands and reported
 // in ifail. A variable so that a test can force the failure path; the reference's
@@ -20,7 +22,21 @@ var MaxItsStein = 5
 //
 // The starting vectors are random, drawn from Larnv with the fixed seed
 // (1,1,1,1), so the result is deterministic.
+//
+// The stopping criterion depends on the scale of T: the right-hand side is
+// normalised to blksiz*onenrm*max(eps, |u_nn|) (dstein.f:371, sstein.f:371),
+// whose floor eps is absolute, so for a block whose one-norm onenrm is below 1
+// the iterate may never reach the norm asked of it (:407) and info > 0.
 func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, ldz int, ifail []int) int {
+	return stein(false, n, d, e, m, w, iblock, isplit, z, ldz, ifail)
+}
+
+// stein is Stein; with scaleBlocks, a departure from the reference, each block
+// whose one-norm is below 1 is iterated on multiplied by the power of two that
+// brings that norm to [1, 2), its eigenvalues with it. The multiplication is
+// exact, the eigenvectors are those of the block itself, and a block of norm 1
+// or more is treated as in the reference.
+func stein[T Float](scaleBlocks bool, n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, ldz int, ifail []int) int {
 	for i := 0; i < m; i++ {
 		ifail[i] = 0
 	}
@@ -69,12 +85,18 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 		blksiz := bn - b1 + 1
 		var onenrm, ortol, dtpcrt T
 		gpind := j1
+		k := 0 // the block is iterated on multiplied by 2^k
 		if blksiz != 1 {
 			// The reorthogonalization criterion and the stopping criterion.
 			onenrm = T(abs(d[b1-1]) + abs(e[b1-1]))
 			onenrm = fmaxF(onenrm, T(abs(d[bn-1])+abs(e[bn-2])))
 			for i := b1 + 1; i <= bn-1; i++ {
 				onenrm = fmaxF(onenrm, T(T(abs(d[i-1])+abs(e[i-2]))+abs(e[i-1])))
+			}
+			if scaleBlocks {
+				// A block of zeros (which Stebz splits) is NaN with or without.
+				k = max(0, -math.Ilogb(float64(onenrm)))
+				onenrm = T(math.Ldexp(float64(onenrm), k))
 			}
 			ortol = T(T(1e-3) * onenrm)
 			dtpcrt = sqrt(T(T(0.1) / T(blksiz)))
@@ -88,7 +110,7 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 				break
 			}
 			jblk++
-			xj = w[j-1]
+			xj = T(math.Ldexp(float64(w[j-1]), k))
 			x := v[:blksiz]
 			if blksiz == 1 {
 				// Skip all the work if the block size is one.
@@ -115,6 +137,9 @@ func Stein[T Float](n int, d, e []T, m int, w []T, iblock, isplit []int, z []T, 
 				copy(dia[:blksiz], d[b1-1:bn])
 				copy(sup[:blksiz-1], e[b1-1:bn-1])
 				copy(sub[:blksiz-1], e[b1-1:bn-1])
+				ldexpVec(dia[:blksiz], k)
+				ldexpVec(sup[:blksiz-1], k)
+				ldexpVec(sub[:blksiz-1], k)
 				// The LU factors with partial pivoting (PT = LU).
 				var tol T
 				Lagtf(blksiz, dia, xj, sup, sub, tol, sup2, piv)

@@ -29,7 +29,7 @@ func syevrOrderOneT[T Float](tiny, huge float64) func(*testing.T) {
 					if c.rng == 'V' && !(hi > lo) {
 						continue // the interval collapsed in this precision
 					}
-					m, info := Syevr(RefKern[T](), func(int) int { return NBORM }, wantz, c.rng, true, 1, a, 1, lo, hi, 1, 1, 0, w, z, 1, isuppz)
+					m, info := Syevr(RefKern[T](), func(int) int { return NBORM }, false, wantz, c.rng, true, 1, a, 1, lo, hi, 1, 1, 0, w, z, 1, isuppz)
 					if m != c.m || info != 0 {
 						t.Errorf("x %g range %c [%g,%g] wantz %v: m %d info %d, want m %d", x, c.rng, c.vl, c.vu, wantz, m, info, c.m)
 						continue

@@ -75,7 +75,8 @@ reference BLAS 3.12 (`dgemm.f`, `sgemm.f`, `dgemv.f`, `sgemv.f`, `ddot.f`,
 precision twins), in the reference's loop order and without fused multiply-add,
 so the results are the same on every architecture. They are the equality oracle
 of the tests and a public option for callers who need the reference's exact
-rounding. They are not fast.
+rounding. They are not fast. Being exact ports, they also keep the reference's
+domain limits (see `Syevr` below).
 
 ## LAPACK: LU and Cholesky (since v0.4.0)
 
@@ -164,6 +165,24 @@ run through `offload`.
 `isuppz`. Where MRRR reports failure on a tight cluster (the reference does too),
 the driver falls back to bisection and inverse iteration, as the reference does.
 Bounds, measured ratios and departures: [docs/design.md](docs/design.md) decision 16.
+
+Two departures change results on valid input. When the largest entry of the
+matrix is below `sqrt(safmin)/eps` (about `6.7e-139` for `Dsyevr`, `9.1e-13` for
+`Ssyevr`) or above `xsyevr`'s `rmax`, `lapack` scales by an exact power of two to
+bring it near 1, then scales the eigenvalues back. And inverse iteration runs on
+each tridiagonal block of norm below 1 multiplied by a power of two that brings
+that norm to `[1, 2)`, because its stopping test has an absolute floor
+(`dstein.f:371`).
+
+**`netlib` keeps the reference's behaviour on both points.** For a selection
+(`ValueRange`, or an `IndexRange` shorter than `n`) it needs the largest entry
+to be at or above that threshold: below it, it can return a wrong number of
+eigenvalues or wrong values with `info = 0`, because bisection splits the matrix
+on off-diagonals whose squares underflow (`dstebz.f:422`). That condition is
+necessary, not sufficient: with eigenvectors, inverse iteration can fail to
+converge (`info > 0`) on a block whose norm is below 1, however far above the
+threshold, for instance `Ssyevr` on a clustered matrix of order 24 scaled by
+`2^-20`. Reference LAPACK 3.12.0 does the same.
 
 ## Ozaki scheme II: DGEMM emulation on integer GEMMs (`ozaki`)
 
