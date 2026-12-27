@@ -878,6 +878,27 @@ returns.
     *Performance: not measured yet*; tracked in
     [go-blas/blas#37](https://github.com/go-blas/blas/issues/37).
 
+17. **Bidiagonal reduction: `Sgebrd`/`Dgebrd`** (step G5 of the gesdd work).
+    `internal/ref` gains `Gebd2`, `Labrd` and `Gebrd`, ports of
+    `dgebd2.f`, `dlabrd.f`, `dgebrd.f` and their single precision twins
+    (3.12.0); `netlib` calls them with the reference kernels. NB = 32 and
+    NX = 128, ILAENV's values for xGEBRD: panels are reduced by `Labrd` while
+    `i < min(m,n) - max(NB, NX)`, the trailing matrix getting `A := A - V Y**T`
+    and `A := A - X U**T`, and `Gebd2` finishes. `Gebrd` is exported (design D4).
+
+    *Parameters.* `WORK` and `LWORK` do not exist (the workspace `x`, `y` is
+    allocated): m 1, n 2, a 3, lda 4, d 5, e 6, tauq 7, taup 8.
+
+    *Bounds (tested constants).* With Q and P the exact (256-bit) products of the
+    stored reflectors and g = gamma_{8(m+n)+16}: `||A - Q B P**T||_F <= g ||A||_F`,
+    `||Q**T Q - I||_F <= g`, `||P**T P - I||_F <= g`. `TestGebrdBound` (both
+    shapes m >= n and m < n, `lda > m`, block sizes and crossovers small enough
+    that small matrices go through the blocked path, and 160x140 / 140x160 with
+    the default ones): worst residual/bound 0.114 (float64), 0.137 (float32).
+
+    *Performance: deferred.* The panels are level 2 work (`Gemv`), as in the
+    reference.
+
 ## What was moved from go-ndarray
 
 From `go-ndarray/ndarray` at `main` (v0.41.3, commit `8370f0f`):

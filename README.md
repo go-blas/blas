@@ -28,6 +28,7 @@ Real routines only (the LAPACK rows since v0.4.0, v0.5.0, v0.6.0, v0.7.0 and v0.
 | LAPACK, symmetric eigenproblem (package `lapack`, v0.6.0) | `Ssyev`/`Dsyev`: tridiagonal reduction (`sytrd`), `orgtr`, implicit QL/QR (`steqr`) and root-free QL (`sterf`), with `Ssymv`/`Dsymv`, `Ssyr2`/`Dsyr2`, `Srot`/`Drot`, `Sswap`/`Dswap`, `Scopy`/`Dcopy`; bounds are tested constants (see [docs/design.md](docs/design.md) decision 12) |
 | LAPACK, divide and conquer eigenproblem (package `lapack`, v0.7.0) | `Ssyevd`/`Dsyevd` (`stedc` and the `laed*` family on the tridiagonal matrix, then `ormtr`), `Sormtr`/`Dormtr`; bounds are tested constants; the measurement against NumPy is tracked in [#37](https://github.com/go-blas/blas/issues/37) and will run through `offload` (see [docs/design.md](docs/design.md) decision 13) |
 | LAPACK, MRRR eigenproblem (package `lapack`, v0.10.0) | `Ssyevr`/`Dsyevr` (all, a value interval or an index range of the eigenpairs: `sytrd`, then `stemr`, the multiple relatively robust representations algorithm, with the reference's fallback to `stebz` + `stein` whenever `stemr` reports a failure, info 30 from the bounded `larrj` included); bounds are tested constants; the measurement against NumPy is tracked in [#37](https://github.com/go-blas/blas/issues/37) and will run through `offload` (see [docs/design.md](docs/design.md) decision 16) |
+| LAPACK, bidiagonal reduction (package `lapack`) | `Sgebrd`/`Dgebrd`: A = Q B P**T with B bidiagonal, the reference's blocked algorithm (`gebd2`, `labrd`, two GEMM updates); the bound's constant is tested, not proved (see [docs/design.md](docs/design.md) decision 17) |
 | 3 | `Strsm`/`Dtrsm`, `Strmm`/`Dtrmm`, `Ssyrk`/`Dsyrk`, `Ssyr2k`/`Dsyr2k`, `Ssymm`/`Dsymm`, blocked on the packed GEMM (a residual bound for trsm, see [docs/design.md](docs/design.md) decision 9) |
 | 3 | `Sgemm`, `Dgemm`; `SgemmStrided`, `DgemmStrided` (row and column stride per operand, as BLIS's `bli_?gemm`, no copy of a sliced or transposed view); `HasSgemmKernel` |
 | 2 | `Sgemv`, `Dgemv` |
@@ -115,6 +116,20 @@ stored reflectors, `gamma_{8(m+n)+16}`, a tested constant (LAWN 22 shows the
 blocked form keeps the Householder analysis, with changed constants); `netlib`
 has `dgeqrf.f`, `dgeqr2.f`, `dlarfg.f`, `dlarf.f`, `dlarft.f`, `dlarfb.f`,
 `dorgqr.f`, `dorg2r.f`, `dormqr.f`, `dorm2r.f` ports.
+
+### Bidiagonal reduction
+
+```go
+// A = Q*B*P**T: B's diagonal in d and off-diagonal in e (upper bidiagonal for
+// m >= n, lower for m < n), the reflectors of Q and P in a, tauq and taup.
+err := lapack.Dgebrd(m, n, a, lda, d, e, tauq, taup)
+```
+
+`d`, `tauq` and `taup` have length `min(m, n)`, `e` one less; the workspace is
+allocated. The bounds are `||A - Q B P**T||_F <= gamma_{8(m+n)+16} ||A||_F` and
+the same constant for the orthogonality of Q and P, tested against the 256-bit
+product of the stored reflectors (worst measured: 0.114 of the bound in
+float64, 0.137 in float32). `netlib` has the exact option.
 
 ### Symmetric eigensolvers: `Syev` (v0.6.0), `Syevd` (v0.7.0), `Syevr` (v0.10.0)
 

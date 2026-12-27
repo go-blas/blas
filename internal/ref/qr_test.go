@@ -30,6 +30,9 @@ func TestKernQuickReturns(t *testing.T) {
 	k.gemv(true, 0, 3, 1, s, 1, s, 0, s)                // m = 0
 	k.gemv(true, 3, 0, 1, s, 1, s, 0, s)                // n = 0
 	k.gemv(true, 3, 3, 0, s, 1, s, 1, s)                // alpha = 0, beta = 1
+	k.gemvInc(true, 0, 3, 1, s, 1, s, 1, 0, s, 1)       // m = 0
+	k.gemvInc(true, 3, 0, 1, s, 1, s, 1, 0, s, 1)       // n = 0
+	k.gemvInc(true, 3, 3, 0, s, 1, s, 1, 1, s, 1)       // alpha = 0, beta = 1
 	k.ger(0, 3, 1, s, s, s, 1)                          // m = 0
 	k.ger(3, 0, 1, s, s, s, 1)                          // n = 0
 	k.ger(3, 3, 0, s, s, s, 1)                          // alpha = 0
